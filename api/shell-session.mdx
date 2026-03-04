@@ -1,0 +1,309 @@
+---
+title: ShellSession
+description: Interactive PTY sessions with VMs via WebSocket
+---
+
+## Overview
+
+The `ShellSession` class provides an interactive shell connection to a VM using WebSocket and PTY (pseudo-terminal). It handles stdin/stdout forwarding, terminal resizing, and session management.
+
+## Constructor
+
+```typescript
+new ShellSession(opts: ShellSessionOptions)
+```
+
+<ParamField path="opts" type="ShellSessionOptions" required>
+  Shell session configuration
+</ParamField>
+
+### ShellSessionOptions
+
+<ParamField path="host" type="string" required>
+  VM hostname or IP address
+</ParamField>
+
+<ParamField path="port" type="number" required>
+  Agent WebSocket port
+</ParamField>
+
+<ParamField path="token" type="string" required>
+  Authentication token
+</ParamField>
+
+<ParamField path="shell" type="string">
+  Shell executable (default: "/bin/bash")
+</ParamField>
+
+<ParamField path="sessionId" type="string">
+  Existing session ID to reconnect to
+</ParamField>
+
+<ParamField path="initialCommand" type="string">
+  Command to send after connection
+</ParamField>
+
+<ParamField path="user" type="string">
+  User to run shell as
+</ParamField>
+
+**Example:**
+
+```typescript
+const session = new ShellSession({
+  host: "172.16.0.2",
+  port: 3050,
+  token: vmState.agentToken,
+  shell: "/bin/bash",
+  user: "ubuntu",
+});
+```
+
+## Properties
+
+<ResponseField name="sessionId" type="string | null">
+  Current session ID (set after connection)
+</ResponseField>
+
+## Methods
+
+### connect()
+
+Connects to the shell and starts the interactive session. Returns when the session ends.
+
+```typescript
+connect(): Promise<ShellCloseInfo>
+```
+
+<ResponseField name="return" type="ShellCloseInfo">
+  Information about how the session closed
+</ResponseField>
+
+#### ShellCloseInfo
+
+<ResponseField name="sessionDestroyed" type="boolean">
+  True when the shell process exited (e.g., user typed `exit`)
+</ResponseField>
+
+**Example:**
+
+```typescript
+const session = new ShellSession({
+  host: vmState.network.guestIp,
+  port: 3050,
+  token: vmState.agentToken!,
+});
+
+const closeInfo = await session.connect();
+
+if (closeInfo.sessionDestroyed) {
+  console.log("Shell exited normally");
+} else {
+  console.log("Connection closed");
+}
+```
+
+### close()
+
+Force-closes the WebSocket connection.
+
+```typescript
+close(): void
+```
+
+**Example:**
+
+```typescript
+// Close after timeout
+setTimeout(() => {
+  session.close();
+}, 60000);
+```
+
+## Features
+
+### Terminal Emulation
+
+- Full PTY support with ANSI escape sequences
+- Terminal resizing (follows host terminal size)
+- Raw mode for proper character-by-character input
+- Line editing, cursor control, colors all work
+
+### Session Persistence
+
+Reconnect to an existing session:
+
+```typescript
+// First connection - creates new session
+const session1 = new ShellSession({
+  host: "172.16.0.2",
+  port: 3050,
+  token: vmState.agentToken!,
+});
+
+await session1.connect();
+const sessionId = session1.sessionId!;
+
+// Later - reconnect to same session
+const session2 = new ShellSession({
+  host: "172.16.0.2",
+  port: 3050,
+  token: vmState.agentToken!,
+  sessionId, // Reconnect
+});
+
+await session2.connect();
+```
+
+### Initial Command
+
+Send a command immediately after connection:
+
+```typescript
+const session = new ShellSession({
+  host: "172.16.0.2",
+  port: 3050,
+  token: vmState.agentToken!,
+  initialCommand: "cd /app && npm start\n",
+});
+
+await session.connect();
+```
+
+## Helper Functions
+
+### connectShell()
+
+Convenience wrapper for backward compatibility.
+
+```typescript
+function connectShell(opts: {
+  wsUrl: string;
+  token: string;
+  shell?: string;
+}): Promise<ShellCloseInfo>
+```
+
+<ParamField path="wsUrl" type="string" required>
+  WebSocket URL (e.g., "ws://172.16.0.2:3050")
+</ParamField>
+
+<ParamField path="token" type="string" required>
+  Authentication token
+</ParamField>
+
+<ParamField path="shell" type="string">
+  Shell executable
+</ParamField>
+
+**Example:**
+
+```typescript
+import { connectShell } from "vmsan";
+
+await connectShell({
+  wsUrl: `ws://${vmState.network.guestIp}:3050`,
+  token: vmState.agentToken!,
+  shell: "/bin/bash",
+});
+```
+
+## Complete Example
+
+```typescript
+import { ShellSession } from "vmsan";
+
+async function interactiveShell(vmState: VmState) {
+  const session = new ShellSession({
+    host: vmState.network.guestIp,
+    port: vmState.agentPort,
+    token: vmState.agentToken!,
+    shell: "/bin/bash",
+    user: "ubuntu",
+  });
+
+  console.log("Connecting to VM shell...");
+  
+  const closeInfo = await session.connect();
+  
+  if (closeInfo.sessionDestroyed) {
+    console.log("Shell session ended");
+  } else {
+    console.log("Connection interrupted");
+  }
+}
+```
+
+## Run Command and Attach
+
+```typescript
+import { ShellSession } from "vmsan";
+
+// Start a long-running process in the background
+const session = new ShellSession({
+  host: vmState.network.guestIp,
+  port: 3050,
+  token: vmState.agentToken!,
+  initialCommand: "npm run dev\n",
+});
+
+await session.connect();
+```
+
+## Multiple Sessions
+
+Multiple shell sessions can connect to the same VM simultaneously:
+
+```typescript
+// Terminal 1
+const session1 = new ShellSession({
+  host: "172.16.0.2",
+  port: 3050,
+  token: vmState.agentToken!,
+});
+session1.connect();
+
+// Terminal 2 (different session)
+const session2 = new ShellSession({
+  host: "172.16.0.2",
+  port: 3050,
+  token: vmState.agentToken!,
+});
+session2.connect();
+```
+
+## Error Handling
+
+```typescript
+try {
+  await session.connect();
+} catch (error) {
+  if (error instanceof Error) {
+    if (error.message.includes("HTTP 401")) {
+      console.error("Invalid token");
+    } else if (error.message.includes("ECONNREFUSED")) {
+      console.error("VM agent not running");
+    } else {
+      console.error(`Connection failed: ${error.message}`);
+    }
+  }
+}
+```
+
+## WebSocket Protocol
+
+The shell session uses a binary WebSocket protocol:
+
+**Text frames** (server → client):
+- JSON metadata with session information
+
+**Binary frames** (bidirectional):
+- Message type byte + payload
+- `MsgData`: PTY data (stdin/stdout)
+- `MsgResize`: Terminal resize events
+- `MsgReady`: Client ready signal
+
+## Related
+
+- [AgentClient](/api/agent-client) - Command execution API
+- [Types](/api/types) - Type definitions

@@ -1,0 +1,266 @@
+---
+title: Installation
+description: Complete guide to installing vmsan, including Firecracker setup, CLI installation, and agent build
+---
+
+## Prerequisites
+
+Before installing vmsan, ensure your system meets these requirements:
+
+- **Linux** (x86_64 or aarch64) with KVM support
+- **Bun** >= 1.2 ([install guide](https://bun.sh))
+- **Go** >= 1.22 ([install guide](https://go.dev)) — to build the in-VM agent
+- **Root/sudo access** — required for TAP device networking and jailer
+- **squashfs-tools** — for rootfs conversion during install
+
+<Note>
+Check for KVM support by running `ls /dev/kvm`. If the device doesn't exist, you'll need to enable virtualization in your BIOS or use a host with nested virtualization support.
+</Note>
+
+## Installation steps
+
+vmsan installation is a three-step process: install Firecracker and dependencies, install the CLI, and build the in-VM agent.
+
+<Steps>
+  <Step title="Install Firecracker, kernel, and rootfs">
+    Run the automated installer script:
+
+    ```bash
+    curl -fsSL https://vmsan.dev/install | bash
+    ```
+
+    This script downloads and installs into `~/.vmsan/`:
+
+    - **Firecracker + Jailer** (latest release)
+    - **Linux kernel** (vmlinux 6.1)
+    - **Ubuntu 24.04 rootfs** (converted from squashfs to ext4)
+
+    The installer will:
+    - Detect your architecture (x86_64 or aarch64)
+    - Install prerequisites (unzip, squashfs-tools, e2fsprogs)
+    - Install Node.js 22 if not already present
+    - Download and configure Firecracker components
+    - Create the `~/.vmsan` directory structure
+
+    <Note>
+    The installer requires sudo to install system packages and mount filesystems during rootfs conversion. Your sudo password may be requested.
+    </Note>
+
+    ### What gets installed
+
+    After installation, you'll have:
+
+    ```
+    ~/.vmsan/
+      bin/
+        firecracker       # Firecracker binary
+        jailer           # Jailer binary
+      kernels/
+        vmlinux-6.1      # Linux kernel
+      rootfs/
+        ubuntu-24.04.ext4 # Base rootfs
+      vms/               # VM state files (created on first use)
+      jailer/            # Chroot directories
+      registry/          # Docker image cache
+      snapshots/         # VM snapshots
+    ```
+
+    <Accordion title="Uninstall Firecracker and vmsan">
+      To remove vmsan completely:
+
+      ```bash
+      curl -fsSL https://vmsan.dev/install | bash -s -- --uninstall
+      ```
+
+      This removes:
+      - The entire `~/.vmsan/` directory
+      - The globally installed vmsan CLI (if installed via npm)
+    </Accordion>
+  </Step>
+
+  <Step title="Install the vmsan CLI">
+    Install the CLI using your preferred package manager:
+
+    <CodeGroup>
+      ```bash npm
+      npm install vmsan
+      ```
+
+      ```bash yarn
+      yarn add vmsan
+      ```
+
+      ```bash pnpm
+      pnpm add vmsan
+      ```
+
+      ```bash bun
+      bun install vmsan
+      ```
+
+      ```bash deno
+      deno install npm:vmsan
+      ```
+
+      ```bash npx
+      # Auto-detect package manager
+      npx nypm install vmsan
+      ```
+    </CodeGroup>
+
+    ### Global installation (optional)
+
+    To make the `vmsan` command available system-wide:
+
+    ```bash
+    bun link
+    ```
+
+    Or install globally via npm:
+
+    ```bash
+    npm install -g vmsan
+    ```
+
+    <Tip>
+    If you're developing with vmsan locally, use `bun link` to create a symlink to your local build.
+    </Tip>
+  </Step>
+
+  <Step title="Build the in-VM agent">
+    The vmsan agent runs inside each VM to handle commands, file transfers, and shell connections. Build it from source:
+
+    ```bash
+    cd agent
+    make install
+    cd ..
+    ```
+
+    This compiles the Go agent and installs it to `~/.vmsan/bin/vmsan-agent`.
+
+    <Note>
+    The agent is automatically injected into VMs during creation. You only need to build it once, unless you're developing vmsan itself.
+    </Note>
+
+    ### What the agent does
+
+    The agent exposes an HTTP API inside each VM for:
+    - Command execution (exec)
+    - File upload/download
+    - Interactive shell sessions (WebSocket PTY)
+    - Health checks
+
+    The CLI communicates with the agent over the VM's private network (`172.16.{slot}.2`).
+  </Step>
+</Steps>
+
+## Verify installation
+
+Check that all components are installed correctly:
+
+<CodeGroup>
+  ```bash Firecracker version
+  ~/.vmsan/bin/firecracker --version
+  ```
+
+  ```bash vmsan CLI version
+  vmsan --version
+  ```
+
+  ```bash Agent binary
+  ls -lh ~/.vmsan/bin/vmsan-agent
+  ```
+
+  ```bash Kernel
+  ls -lh ~/.vmsan/kernels/
+  ```
+
+  ```bash Rootfs
+  ls -lh ~/.vmsan/rootfs/
+  ```
+</CodeGroup>
+
+Expected output:
+
+```
+~/.vmsan/bin/firecracker --version
+Firecracker v1.14.0
+
+vmsan --version
+0.1.0-alpha.23
+
+ls -lh ~/.vmsan/bin/vmsan-agent
+-rwxr-xr-x 1 user user 8.2M Mar 04 10:30 /home/user/.vmsan/bin/vmsan-agent
+```
+
+## Environment configuration
+
+### KVM permissions
+
+Some systems require adding your user to the `kvm` group:
+
+```bash
+sudo usermod -aG kvm $USER
+# Log out and back in for changes to take effect
+```
+
+### Custom vmsan directory
+
+By default, vmsan uses `~/.vmsan`. To use a different directory, set the `VMSAN_DIR` environment variable:
+
+```bash
+export VMSAN_DIR=/opt/vmsan
+curl -fsSL https://vmsan.dev/install | bash
+```
+
+<Warning>
+Changing `VMSAN_DIR` after creating VMs will make existing VMs inaccessible. The CLI looks for VM state files in `$VMSAN_DIR/vms/`.
+</Warning>
+
+## Troubleshooting
+
+### /dev/kvm not found
+
+**Problem:** `/dev/kvm not found — Firecracker requires KVM`
+
+**Solution:** Enable virtualization in your BIOS/UEFI settings, or if running in a VM, ensure nested virtualization is enabled:
+
+```bash
+# For QEMU/KVM guests
+modprobe kvm_intel nested=1  # Intel
+modprobe kvm_amd nested=1    # AMD
+```
+
+### Permission denied when creating VMs
+
+**Problem:** `"vmsan create" requires root. Run with: sudo env "PATH=$PATH" vmsan create`
+
+**Solution:** Commands that create, start, stop, or remove VMs require root for TAP device and jailer setup:
+
+```bash
+sudo env "PATH=$PATH" vmsan create --runtime node22
+```
+
+<Tip>
+The `env "PATH=$PATH"` preserves your PATH so vmsan can find Node.js/Bun and other dependencies.
+</Tip>
+
+### Agent build fails
+
+**Problem:** `go: not found` or `make: command not found`
+
+**Solution:** Install Go and make:
+
+```bash
+# Ubuntu/Debian
+sudo apt-get install golang-go build-essential
+
+# Fedora/RHEL
+sudo dnf install golang make
+```
+
+## Next steps
+
+<Card title="Quickstart" icon="rocket" href="/quickstart">
+  Create your first VM and learn the basics
+</Card>

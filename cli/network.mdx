@@ -1,0 +1,373 @@
+---
+title: vmsan network
+description: Update network policy on a running VM
+---
+
+The `network` command dynamically updates the network policy and filtering rules for a running VM.
+
+## Usage
+
+```bash
+vmsan network <vm-id> --network-policy <policy> [options]
+```
+
+## Arguments
+
+<ParamField path="vm-id" type="string" required>
+  The ID of the VM to update
+  
+  ```bash
+  vmsan network vm-abc123 --network-policy deny-all
+  ```
+</ParamField>
+
+## Flags
+
+<ParamField path="--network-policy" type="string" required>
+  Base network mode: `allow-all`, `deny-all`, or `custom`
+  
+  - **allow-all**: Permit all outbound traffic (default for new VMs)
+  - **deny-all**: Block all outbound traffic except DNS
+  - **custom**: Allow specific domains and CIDR ranges
+  
+  ```bash
+  vmsan network vm-abc123 --network-policy deny-all
+  vmsan network vm-abc123 --network-policy custom --allowed-domain "*.github.com"
+  ```
+</ParamField>
+
+<ParamField path="--allowed-domain" type="string">
+  Domains/patterns to allow (comma-separated). Use `*` wildcard for subdomains.
+  
+  <Warning>
+  Domain filtering is DNS-based best effort. Direct-IP and DoH traffic may bypass allow-lists.
+  </Warning>
+  
+  ```bash
+  vmsan network vm-abc123 \
+    --network-policy custom \
+    --allowed-domain "*.github.com,npmjs.org,*.python.org"
+  ```
+</ParamField>
+
+<ParamField path="--allowed-cidr" type="string">
+  Address ranges to allow (comma-separated CIDR notation)
+  
+  ```bash
+  vmsan network vm-abc123 \
+    --network-policy custom \
+    --allowed-cidr "10.0.0.0/8,192.168.0.0/16"
+  ```
+</ParamField>
+
+<ParamField path="--denied-cidr" type="string">
+  Address ranges to deny (comma-separated CIDR notation). Takes precedence over all allows.
+  
+  ```bash
+  vmsan network vm-abc123 \
+    --network-policy custom \
+    --denied-cidr "192.168.1.100/32"
+  ```
+</ParamField>
+
+## Examples
+
+### Block All Traffic
+
+```bash
+vmsan network vm-abc123 --network-policy deny-all
+```
+
+### Allow All Traffic
+
+```bash
+vmsan network vm-abc123 --network-policy allow-all
+```
+
+### Allow Specific Domains
+
+```bash
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-domain "*.github.com,npmjs.org"
+```
+
+### Allow CIDR Ranges
+
+```bash
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-cidr "10.0.0.0/8,172.16.0.0/12"
+```
+
+### Deny Specific IP Range
+
+```bash
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-domain "*.github.com" \
+  --denied-cidr "192.168.1.0/24"
+```
+
+### Combine Domains and CIDRs
+
+```bash
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-domain "*.npmjs.org,*.github.com" \
+  --allowed-cidr "10.0.0.0/8"
+```
+
+## Output Example
+
+### Default Output
+
+```
+✓ Network policy updated for vm-abc123: allow-all → custom
+  Allowed domains: *.github.com, npmjs.org
+  Allowed CIDRs: 10.0.0.0/8
+```
+
+### JSON Output
+
+```bash
+vmsan --json network vm-abc123 --network-policy deny-all
+```
+
+```json
+{
+  "vmId": "vm-abc123def456",
+  "previousPolicy": "allow-all",
+  "newPolicy": "deny-all",
+  "domains": [],
+  "allowedCidrs": [],
+  "deniedCidrs": []
+}
+```
+
+## Policy Modes
+
+### allow-all
+
+- Permits all outbound traffic
+- No restrictions on destinations
+- Default mode for new VMs
+
+```bash
+vmsan network vm-abc123 --network-policy allow-all
+```
+
+### deny-all
+
+- Blocks all outbound traffic
+- DNS queries are still allowed (for internal resolution)
+- Use for maximum isolation
+
+```bash
+vmsan network vm-abc123 --network-policy deny-all
+```
+
+### custom
+
+- Fine-grained control with domain and CIDR allow/deny lists
+- Auto-selected when domains or CIDRs are provided
+- Supports wildcard domains and CIDR ranges
+
+```bash
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-domain "*.example.com"
+```
+
+## Domain Filtering
+
+### Wildcard Patterns
+
+Use `*` for subdomain matching:
+
+```bash
+# Allow all GitHub subdomains
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-domain "*.github.com"
+
+# Matches: api.github.com, raw.githubusercontent.com, etc.
+```
+
+### Exact Domains
+
+```bash
+# Allow only exact domain
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-domain "npmjs.org"
+
+# Matches: npmjs.org
+# Does NOT match: registry.npmjs.org
+```
+
+### Multiple Domains
+
+```bash
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-domain "github.com,*.github.com,npmjs.org,*.npmjs.org"
+```
+
+### Domain Filtering Limitations
+
+<Warning>
+Domain filtering is DNS-based and best effort:
+- Direct IP connections bypass domain filters
+- DNS-over-HTTPS (DoH) may bypass filters
+- Cached DNS results may cause delays in filter application
+</Warning>
+
+## CIDR Filtering
+
+### IPv4 CIDR Notation
+
+```bash
+# Allow single IP
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-cidr "192.168.1.100/32"
+
+# Allow subnet
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-cidr "10.0.0.0/8"
+
+# Allow multiple ranges
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-cidr "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+```
+
+### Deny CIDR (Blacklist)
+
+```bash
+# Block specific IP range
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-cidr "0.0.0.0/0" \
+  --denied-cidr "192.168.1.0/24"
+```
+
+<Note>
+Denied CIDRs take precedence over allowed CIDRs. If an IP matches both, it will be denied.
+</Note>
+
+## Error Handling
+
+### Policy Conflict
+
+```bash
+vmsan network vm-abc123 \
+  --network-policy deny-all \
+  --allowed-domain "github.com"
+# Error: Cannot specify domains or CIDRs with deny-all policy
+```
+
+### Invalid CIDR
+
+```bash
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-cidr "invalid-cidr"
+# Error: Invalid CIDR notation: invalid-cidr
+```
+
+### Missing Required Policy
+
+```bash
+vmsan network vm-abc123 --allowed-domain "github.com"
+# Error: --network-policy is required
+```
+
+### VM Not Found
+
+```bash
+vmsan network vm-invalid --network-policy deny-all
+# Error: VM not found: vm-invalid
+```
+
+## Use Cases
+
+### Restrict Development Environment
+
+```bash
+# Allow only package registries
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-domain "*.npmjs.org,*.github.com,registry.yarnpkg.com"
+```
+
+### Isolate Untrusted Code
+
+```bash
+# Completely isolate VM
+vmsan network vm-abc123 --network-policy deny-all
+```
+
+### Allowlist Corporate Network
+
+```bash
+# Allow only internal network
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-cidr "10.0.0.0/8,172.16.0.0/12"
+```
+
+### Gradual Access Control
+
+```bash
+# Start restricted
+sudo vmsan create --network-policy deny-all --from-image ubuntu:latest
+
+# Allow specific services
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-domain "archive.ubuntu.com,security.ubuntu.com"
+
+# Expand access
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-domain "archive.ubuntu.com,security.ubuntu.com,*.github.com"
+
+# Eventually open up
+vmsan network vm-abc123 --network-policy allow-all
+```
+
+### Block Malicious IPs
+
+```bash
+# Allow all except known bad IPs
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-cidr "0.0.0.0/0" \
+  --denied-cidr "203.0.113.0/24,198.51.100.0/24"
+```
+
+## Dynamic Updates
+
+The `network` command updates policies on running VMs without restart:
+
+```bash
+# Create VM with open access
+sudo vmsan create --network-policy allow-all --from-image ubuntu:latest
+
+# Lock down later
+vmsan network vm-abc123 --network-policy deny-all
+
+# Reopen with restrictions
+vmsan network vm-abc123 \
+  --network-policy custom \
+  --allowed-domain "*.github.com"
+```
+
+## Related Commands
+
+- [`vmsan create --network-policy`](/cli/create) - Set initial network policy
+- [`vmsan list`](/cli/list) - View current network policies (via JSON output)
+- [`vmsan exec`](/cli/exec) - Test network connectivity

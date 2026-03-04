@@ -1,0 +1,93 @@
+---
+title: CLI Overview
+description: Command-line interface for managing Firecracker microVMs
+---
+
+The vmsan CLI provides a set of commands to create, manage, and interact with Firecracker microVMs.
+
+## Global Flags
+
+These flags apply to all commands:
+
+<ParamField path="--json" type="boolean" default="false">
+  Output structured JSON (one event per command)
+</ParamField>
+
+<ParamField path="--verbose" type="boolean" default="false">
+  Show detailed debug output with wide event tree
+</ParamField>
+
+## Command Structure
+
+The general syntax for vmsan commands is:
+
+```bash
+vmsan [global-flags] <command> [command-flags] [arguments]
+```
+
+### Example with Global Flags
+
+```bash
+# Get JSON output
+vmsan --json list
+
+# Verbose debug output
+vmsan --verbose create --from-image ubuntu:latest
+```
+
+## Root Permissions
+
+The following commands require root privileges:
+
+- `create`
+- `start`
+- `stop`
+- `remove` (alias: `rm`)
+
+When running these commands without root, vmsan will display an error:
+
+```bash
+vmsan create --from-image alpine:latest
+# Error: "vmsan create" requires root. Run with: sudo env "PATH=$PATH" vmsan create
+```
+
+### Running with Sudo
+
+To preserve your PATH when using sudo:
+
+```bash
+sudo env "PATH=$PATH" vmsan create --from-image alpine:latest
+```
+
+## Available Commands
+
+| Command | Description | Requires Root |
+|---------|-------------|---------------|
+| `create` | Create and start a new VM | Yes |
+| `list` (alias: `ls`) | List all VMs | No |
+| `start` | Start a stopped VM | Yes |
+| `stop` | Stop running VM(s) | Yes |
+| `remove` (alias: `rm`) | Remove VM(s) | Yes |
+| `exec` | Execute command in VM | No |
+| `connect` | Connect to VM shell | No |
+| `upload` | Upload files to VM | No |
+| `download` | Download files from VM | No |
+| `network` | Update network policy | No |
+
+## Version Information
+
+Check the vmsan version:
+
+```bash
+vmsan --version
+```
+
+## Getting Help
+
+Display help for any command:
+
+```bash
+vmsan --help
+vmsan create --help
+vmsan exec --help
+```

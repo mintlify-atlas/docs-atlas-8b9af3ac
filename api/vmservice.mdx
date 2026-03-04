@@ -1,0 +1,400 @@
+---
+title: VMService
+description: Core service for managing VM lifecycle operations
+---
+
+## Overview
+
+The `VMService` class is the primary interface for managing virtual machines. It handles VM creation, starting, stopping, removal, and network policy updates.
+
+## Constructor
+
+```typescript
+new VMService(ctx: VmsanContext)
+```
+
+Creates a new VMService instance with the given context.
+
+<ParamField path="ctx" type="VmsanContext" required>
+  The Vmsan context containing paths, state store, hooks, and logger
+</ParamField>
+
+## Properties
+
+<ResponseField name="paths" type="VmsanPaths">
+  Path configuration for Vmsan directories and binaries
+</ResponseField>
+
+<ResponseField name="store" type="VmStateStore">
+  State store for persisting VM state
+</ResponseField>
+
+<ResponseField name="hooks" type="VmsanHooks">
+  Hook system for lifecycle events
+</ResponseField>
+
+<ResponseField name="logger" type="VmsanLogger">
+  Logger instance for VM operations
+</ResponseField>
+
+## Methods
+
+### list()
+
+Returns a list of all VMs, sorted by creation date (newest first).
+
+```typescript
+list(): VmState[]
+```
+
+<ResponseField name="return" type="VmState[]">
+  Array of VM state objects
+</ResponseField>
+
+**Example:**
+
+```typescript
+const vmService = new VMService(ctx);
+const vms = vmService.list();
+console.log(`Found ${vms.length} VMs`);
+```
+
+### get()
+
+Retrieves the state of a specific VM.
+
+```typescript
+get(vmId: string): VmState | null
+```
+
+<ParamField path="vmId" type="string" required>
+  The unique VM identifier
+</ParamField>
+
+<ResponseField name="return" type="VmState | null">
+  The VM state, or null if not found
+</ResponseField>
+
+**Example:**
+
+```typescript
+const state = vmService.get("vm-abc123");
+if (state) {
+  console.log(`VM status: ${state.status}`);
+}
+```
+
+### createVm()
+
+Creates and starts a new virtual machine.
+
+```typescript
+async createVm(opts: CreateVmOptions): Promise<CreateVmResult>
+```
+
+<ParamField path="opts" type="CreateVmOptions" required>
+  Configuration options for the new VM
+</ParamField>
+
+#### CreateVmOptions
+
+<ParamField path="vcpus" type="number">
+  Number of virtual CPUs (default: 1)
+</ParamField>
+
+<ParamField path="memMib" type="number">
+  Memory size in MiB (default: 128)
+</ParamField>
+
+<ParamField path="diskSizeGb" type="number">
+  Disk size in GB (default: 10)
+</ParamField>
+
+<ParamField path="kernelPath" type="string">
+  Path to kernel image
+</ParamField>
+
+<ParamField path="rootfsPath" type="string">
+  Path to root filesystem
+</ParamField>
+
+<ParamField path="fromImage" type="ImageReference">
+  Create VM from container image (mutually exclusive with rootfsPath)
+</ParamField>
+
+<ParamField path="project" type="string">
+  Project name for organization
+</ParamField>
+
+<ParamField path="runtime" type="Runtime">
+  Runtime environment (default: "base")
+</ParamField>
+
+<ParamField path="networkPolicy" type="NetworkPolicy">
+  Network policy: "allow-all", "deny-all", or "custom" (default: "allow-all")
+</ParamField>
+
+<ParamField path="domains" type="string[]">
+  Allowed domains for custom network policy
+</ParamField>
+
+<ParamField path="allowedCidrs" type="string[]">
+  Allowed CIDR ranges
+</ParamField>
+
+<ParamField path="deniedCidrs" type="string[]">
+  Denied CIDR ranges
+</ParamField>
+
+<ParamField path="ports" type="number[]">
+  Published ports for external access
+</ParamField>
+
+<ParamField path="bandwidthMbit" type="number">
+  Network bandwidth limit in Mbit/s
+</ParamField>
+
+<ParamField path="disableNetns" type="boolean">
+  Disable network namespace isolation
+</ParamField>
+
+<ParamField path="disableSeccomp" type="boolean">
+  Disable seccomp filtering
+</ParamField>
+
+<ParamField path="disablePidNs" type="boolean">
+  Disable PID namespace isolation
+</ParamField>
+
+<ParamField path="disableCgroup" type="boolean">
+  Disable cgroup resource limits
+</ParamField>
+
+<ParamField path="timeoutMs" type="number">
+  Auto-stop timeout in milliseconds
+</ParamField>
+
+<ParamField path="snapshotId" type="string">
+  Snapshot ID to restore from
+</ParamField>
+
+#### CreateVmResult
+
+<ResponseField name="vmId" type="string">
+  The generated VM identifier
+</ResponseField>
+
+<ResponseField name="pid" type="number | null">
+  Process ID of the Firecracker process
+</ResponseField>
+
+<ResponseField name="state" type="VmState">
+  Complete VM state object
+</ResponseField>
+
+**Example:**
+
+```typescript
+const result = await vmService.createVm({
+  vcpus: 2,
+  memMib: 512,
+  diskSizeGb: 20,
+  runtime: "node22-demo",
+  networkPolicy: "allow-all",
+  ports: [3000, 8080],
+  timeoutMs: 3600000, // 1 hour
+});
+
+console.log(`VM created: ${result.vmId}`);
+console.log(`Guest IP: ${result.state.network.guestIp}`);
+```
+
+### startVm()
+
+Starts a stopped VM.
+
+```typescript
+async startVm(vmId: string): Promise<StartVmResult>
+```
+
+<ParamField path="vmId" type="string" required>
+  The VM identifier
+</ParamField>
+
+#### StartVmResult
+
+<ResponseField name="vmId" type="string">
+  The VM identifier
+</ResponseField>
+
+<ResponseField name="pid" type="number | null">
+  Process ID of the Firecracker process
+</ResponseField>
+
+<ResponseField name="state" type="VmState | null">
+  Updated VM state (null on failure)
+</ResponseField>
+
+<ResponseField name="success" type="boolean">
+  Whether the operation succeeded
+</ResponseField>
+
+<ResponseField name="error" type="VmsanError">
+  Error details if operation failed
+</ResponseField>
+
+**Example:**
+
+```typescript
+const result = await vmService.startVm("vm-abc123");
+if (result.success) {
+  console.log(`VM started with PID ${result.pid}`);
+} else {
+  console.error(`Failed to start VM: ${result.error?.message}`);
+}
+```
+
+### stopVm()
+
+Stops a running VM.
+
+```typescript
+async stopVm(vmId: string): Promise<StopResult>
+```
+
+<ParamField path="vmId" type="string" required>
+  The VM identifier
+</ParamField>
+
+#### StopResult
+
+<ResponseField name="vmId" type="string">
+  The VM identifier
+</ResponseField>
+
+<ResponseField name="success" type="boolean">
+  Whether the operation succeeded
+</ResponseField>
+
+<ResponseField name="error" type="VmsanError">
+  Error details if operation failed
+</ResponseField>
+
+<ResponseField name="alreadyStopped" type="boolean">
+  True if VM was already stopped
+</ResponseField>
+
+**Example:**
+
+```typescript
+const result = await vmService.stopVm("vm-abc123");
+if (result.success) {
+  console.log(result.alreadyStopped ? "VM was already stopped" : "VM stopped");
+}
+```
+
+### removeVm()
+
+Removes a VM and cleans up all associated resources.
+
+```typescript
+async removeVm(vmId: string, opts?: { force?: boolean }): Promise<StopResult>
+```
+
+<ParamField path="vmId" type="string" required>
+  The VM identifier
+</ParamField>
+
+<ParamField path="opts.force" type="boolean">
+  Force removal even if VM is running
+</ParamField>
+
+<ResponseField name="return" type="StopResult">
+  Result of the removal operation
+</ResponseField>
+
+**Example:**
+
+```typescript
+// Remove a stopped VM
+await vmService.removeVm("vm-abc123");
+
+// Force-remove a running VM
+await vmService.removeVm("vm-xyz789", { force: true });
+```
+
+### updateNetworkPolicy()
+
+Updates the network policy of a running VM.
+
+```typescript
+async updateNetworkPolicy(
+  vmId: string,
+  policy: NetworkPolicy,
+  domains: string[],
+  allowedCidrs: string[],
+  deniedCidrs: string[]
+): Promise<UpdatePolicyResult>
+```
+
+<ParamField path="vmId" type="string" required>
+  The VM identifier
+</ParamField>
+
+<ParamField path="policy" type="NetworkPolicy" required>
+  New network policy
+</ParamField>
+
+<ParamField path="domains" type="string[]" required>
+  Allowed domains
+</ParamField>
+
+<ParamField path="allowedCidrs" type="string[]" required>
+  Allowed CIDR ranges
+</ParamField>
+
+<ParamField path="deniedCidrs" type="string[]" required>
+  Denied CIDR ranges
+</ParamField>
+
+#### UpdatePolicyResult
+
+<ResponseField name="vmId" type="string">
+  The VM identifier
+</ResponseField>
+
+<ResponseField name="success" type="boolean">
+  Whether the operation succeeded
+</ResponseField>
+
+<ResponseField name="previousPolicy" type="NetworkPolicy">
+  The previous network policy
+</ResponseField>
+
+<ResponseField name="newPolicy" type="NetworkPolicy">
+  The new network policy
+</ResponseField>
+
+<ResponseField name="error" type="VmsanError">
+  Error details if operation failed
+</ResponseField>
+
+**Example:**
+
+```typescript
+const result = await vmService.updateNetworkPolicy(
+  "vm-abc123",
+  "custom",
+  ["github.com", "npmjs.org"],
+  ["10.0.0.0/8"],
+  ["192.168.1.0/24"]
+);
+
+if (result.success) {
+  console.log(`Policy updated from ${result.previousPolicy} to ${result.newPolicy}`);
+}
+```
+
+## Related Types
+
+See [Types](/api/types) for detailed type definitions including `VmState`, `NetworkPolicy`, and `Runtime`.

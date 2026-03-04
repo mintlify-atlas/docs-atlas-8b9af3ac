@@ -1,0 +1,426 @@
+---
+title: Network Policies
+description: Control network access with allow-all, deny-all, and custom policies
+---
+
+vmsan provides fine-grained network isolation through three policy modes: `allow-all`, `deny-all`, and `custom`.
+
+## Policy Modes
+
+| Policy | Description | Use Case |
+|--------|-------------|----------|
+| `allow-all` | No restrictions, all outbound traffic allowed | Development, trusted workloads |
+| `deny-all` | Complete isolation, no outbound traffic | Maximum security, offline workloads |
+| `custom` | Selective allow/deny with domain and CIDR filtering | Production, regulated environments |
+
+## Setting Network Policy at Creation
+
+Specify the policy when creating a VM:
+
+```bash
+vmsan create --network-policy allow-all
+```
+
+### Allow-All (Default)
+
+```bash
+vmsan create --runtime base --network-policy allow-all
+```
+
+The VM can access any network resource without restrictions.
+
+### Deny-All
+
+```bash
+vmsan create --runtime base --network-policy deny-all
+```
+
+The VM is completely isolated. No outbound connections are allowed.
+
+<Note>
+  `deny-all` is useful for running untrusted code that should have zero network access.
+</Note>
+
+### Custom Policy
+
+```bash
+vmsan create \
+  --network-policy custom \
+  --allowed-domain "*.github.com,npmjs.com" \
+  --allowed-cidr "10.0.0.0/8,192.168.1.0/24"
+```
+
+The VM can only access:
+- Domains matching the allowed patterns
+- IP ranges within the allowed CIDRs
+
+## Auto-Promotion to Custom
+
+If you specify domain or CIDR filters with `--network-policy allow-all`, the policy is automatically promoted to `custom`:
+
+```bash
+vmsan create --network-policy allow-all --allowed-domain "*.github.com"
+```
+
+This is treated as:
+
+```bash
+vmsan create --network-policy custom --allowed-domain "*.github.com"
+```
+
+## Domain Filtering
+
+Use `--allowed-domain` to whitelist specific domains:
+
+### Exact Match
+
+```bash
+vmsan create --network-policy custom --allowed-domain "github.com"
+```
+
+Allows access to `github.com` only.
+
+### Wildcard Subdomains
+
+```bash
+vmsan create --network-policy custom --allowed-domain "*.github.com"
+```
+
+Allows access to:
+- `api.github.com`
+- `raw.githubusercontent.com`
+- Any subdomain of `github.com`
+
+But **not** `github.com` itself.
+
+### Multiple Domains
+
+```bash
+vmsan create \
+  --network-policy custom \
+  --allowed-domain "*.github.com,npmjs.com,*.cloudflare.com"
+```
+
+<Warning>
+  Domain filtering is DNS-based best effort. Direct-IP traffic and DNS-over-HTTPS (DoH) may bypass allow-lists.
+</Warning>
+
+## CIDR Filtering
+
+Control access by IP ranges using CIDR notation.
+
+### Allow Private Networks
+
+```bash
+vmsan create \
+  --network-policy custom \
+  --allowed-cidr "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+```
+
+Allows access to RFC 1918 private IP ranges.
+
+### Allow Specific Subnet
+
+```bash
+vmsan create \
+  --network-policy custom \
+  --allowed-cidr "192.168.1.0/24"
+```
+
+Allows access to `192.168.1.1` through `192.168.1.254`.
+
+### Deny Specific Ranges
+
+Use `--denied-cidr` to block specific IPs:
+
+```bash
+vmsan create \
+  --network-policy custom \
+  --allowed-cidr "0.0.0.0/0" \
+  --denied-cidr "192.168.1.0/24,10.0.0.0/8"
+```
+
+Allows all traffic **except** the denied ranges.
+
+<Note>
+  Denied CIDRs take precedence over allowed CIDRs. If an IP matches both, it is denied.
+</Note>
+
+## Updating Network Policy
+
+Change the policy on a running VM using the `network` command:
+
+```bash
+vmsan network <vm-id> --network-policy <policy>
+```
+
+### Switch to Deny-All
+
+```bash
+vmsan network abc12345 --network-policy deny-all
+```
+
+### Add Domain Filtering
+
+```bash
+vmsan network abc12345 \
+  --network-policy custom \
+  --allowed-domain "*.npmjs.com,*.yarnpkg.com"
+```
+
+### Update CIDR Rules
+
+```bash
+vmsan network abc12345 \
+  --network-policy custom \
+  --allowed-cidr "10.0.0.0/8" \
+  --denied-cidr "10.1.2.0/24"
+```
+
+### Example Output
+
+```bash
+$ vmsan network abc12345 --network-policy custom --allowed-domain "*.github.com"
+
+✔ Network policy updated for abc12345: allow-all → custom
+ℹ Allowed domains: *.github.com
+```
+
+## Policy Conflict Error
+
+You **cannot** combine `deny-all` with domain or CIDR filters:
+
+```bash
+vmsan create --network-policy deny-all --allowed-domain "github.com"
+```
+
+```
+✖ Invalid configuration: --network-policy deny-all cannot be used with domain or CIDR filters.
+```
+
+Use `custom` instead:
+
+```bash
+vmsan create --network-policy custom --allowed-domain "github.com"
+```
+
+## Use Cases
+
+### Development VM (Allow-All)
+
+```bash
+vmsan create --runtime node22 --network-policy allow-all
+```
+
+No restrictions. Useful for local development where network access is needed.
+
+### Untrusted Code Sandbox (Deny-All)
+
+```bash
+vmsan create --runtime python3.13 --network-policy deny-all
+```
+
+Completely isolated. Perfect for running untrusted scripts that should have zero network access.
+
+### CI/CD Build (Custom)
+
+```bash
+vmsan create \
+  --runtime node22 \
+  --network-policy custom \
+  --allowed-domain "*.github.com,*.npmjs.com,registry.yarnpkg.com"
+```
+
+Allows access to source control and package registries only.
+
+### Private Network Access (Custom)
+
+```bash
+vmsan create \
+  --runtime base \
+  --network-policy custom \
+  --allowed-cidr "192.168.1.0/24"
+```
+
+Restricts outbound traffic to the local subnet.
+
+### Public Internet with Blocklist (Custom)
+
+```bash
+vmsan create \
+  --runtime base \
+  --network-policy custom \
+  --allowed-cidr "0.0.0.0/0" \
+  --denied-cidr "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+```
+
+Allows all internet traffic but blocks private networks.
+
+## How It Works
+
+vmsan enforces network policies using iptables rules applied to the VM's network namespace:
+
+<Steps>
+  <Step title="Namespace isolation">
+    Each VM gets its own network namespace with a dedicated TAP device.
+  </Step>
+
+  <Step title="Firewall rules">
+    iptables rules are applied in the VM's namespace to filter outbound traffic.
+  </Step>
+
+  <Step title="DNS filtering (domains)">
+    Domain filtering is implemented using DNS-based matching (best effort).
+  </Step>
+
+  <Step title="IP filtering (CIDRs)">
+    CIDR filtering uses iptables rules to block or allow specific IP ranges.
+  </Step>
+</Steps>
+
+<Note>
+  Network policies apply to **outbound** traffic from the VM. Inbound traffic to published ports is not affected.
+</Note>
+
+## Published Ports
+
+Network policies do not affect inbound traffic to published ports:
+
+```bash
+vmsan create \
+  --runtime node22 \
+  --network-policy deny-all \
+  --publish-port 8080
+```
+
+Even with `deny-all`:
+- The VM **cannot** make outbound connections
+- The host **can** connect to the VM on port 8080
+
+## Troubleshooting
+
+### Custom Policy Not Working
+
+If traffic is still blocked:
+
+1. **Check the policy**: Verify it's set correctly:
+   ```bash
+   vmsan list
+   ```
+
+2. **Check CIDR syntax**: Ensure CIDRs are valid:
+   ```bash
+   vmsan create --network-policy custom --allowed-cidr "10.0.0.0/8"
+   ```
+
+3. **Check domain wildcards**: Use `*` for subdomains:
+   ```bash
+   --allowed-domain "*.github.com"
+   ```
+
+### Deny-All Blocks Everything
+
+If you need limited access, use `custom` instead:
+
+```bash
+vmsan network abc12345 --network-policy custom --allowed-domain "npmjs.com"
+```
+
+### DNS Resolution Fails
+
+If DNS isn't working:
+
+1. **Allow DNS servers**: Add DNS server IPs to allowed CIDRs:
+   ```bash
+   --allowed-cidr "8.8.8.8/32,8.8.4.4/32"
+   ```
+
+2. **Check DNS configuration**: Inside the VM:
+   ```bash
+   vmsan exec abc12345 cat /etc/resolv.conf
+   ```
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Start with deny-all" icon="shield">
+    For untrusted workloads, start with maximum isolation:
+    ```bash
+    --network-policy deny-all
+    ```
+  </Card>
+
+  <Card title="Use wildcards wisely" icon="asterisk">
+    Wildcard subdomains can be broad. Be specific:
+    ```bash
+    --allowed-domain "api.github.com,raw.githubusercontent.com"
+    ```
+  </Card>
+
+  <Card title="Test policies" icon="vial">
+    Verify policies work as expected:
+    ```bash
+    vmsan exec abc12345 curl -I https://github.com
+    vmsan exec abc12345 ping -c 1 8.8.8.8
+    ```
+  </Card>
+
+  <Card title="Combine domains and CIDRs" icon="layer-group">
+    Use both for comprehensive control:
+    ```bash
+    --allowed-domain "*.npmjs.com" \
+    --allowed-cidr "192.168.1.0/24"
+    ```
+  </Card>
+</CardGroup>
+
+## Security Considerations
+
+<Warning>
+  Domain filtering is DNS-based and can be bypassed by:
+  - Direct IP connections
+  - DNS-over-HTTPS (DoH)
+  - Custom DNS resolvers
+
+  For maximum security, combine domain filtering with CIDR restrictions.
+</Warning>
+
+## Example Configurations
+
+### Node.js Package Installation
+
+```bash
+vmsan create \
+  --runtime node22 \
+  --network-policy custom \
+  --allowed-domain "*.npmjs.com,*.yarnpkg.com,registry.npmjs.org"
+```
+
+### Python Pip Install
+
+```bash
+vmsan create \
+  --runtime python3.13 \
+  --network-policy custom \
+  --allowed-domain "*.pypi.org,files.pythonhosted.org"
+```
+
+### Git Clone from GitHub
+
+```bash
+vmsan create \
+  --runtime base \
+  --network-policy custom \
+  --allowed-domain "*.github.com,*.githubusercontent.com"
+```
+
+### Local Development with Internet
+
+```bash
+vmsan create \
+  --runtime node22 \
+  --network-policy custom \
+  --allowed-cidr "0.0.0.0/0"
+```
+
+Allows all internet access (equivalent to `allow-all`).

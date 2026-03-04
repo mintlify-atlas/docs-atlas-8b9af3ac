@@ -1,0 +1,361 @@
+---
+title: vmsan download
+description: Download files from a running VM to your local machine
+---
+
+The `download` command retrieves a file from a running VM to your local machine.
+
+## Usage
+
+```bash
+vmsan download <vm-id> <remote-path> [--dest <local-path>]
+```
+
+## Arguments
+
+<ParamField path="vm-id" type="string" required>
+  The ID of the running VM
+  
+  ```bash
+  vmsan download vm-abc123 /app/output.txt
+  ```
+</ParamField>
+
+<ParamField path="remote-path" type="string" required>
+  Path to the file inside the VM
+  
+  ```bash
+  vmsan download vm-abc123 /var/log/app.log
+  ```
+</ParamField>
+
+## Flags
+
+<ParamField path="--dest" type="string">
+  Local destination path (file or directory)
+  
+  Alias: `-d`
+  
+  - If omitted: Uses basename of remote file in current directory
+  - If path ends with `/`: Treats as directory and uses remote basename
+  - If directory exists: Saves file inside directory
+  - If path doesn't exist: Creates file at that path
+  
+  ```bash
+  # Download to current directory as output.txt
+  vmsan download vm-abc123 /app/output.txt
+  
+  # Download to specific file path
+  vmsan download vm-abc123 /app/output.txt --dest ./results/data.txt
+  
+  # Download to directory
+  vmsan download vm-abc123 /app/output.txt --dest ./results/
+  ```
+</ParamField>
+
+## Examples
+
+### Download to Current Directory
+
+```bash
+# Downloads to ./app.log
+vmsan download vm-abc123 /var/log/app.log
+```
+
+### Download to Specific File
+
+```bash
+# Downloads to ./results/output.txt
+vmsan download vm-abc123 /app/output.txt --dest ./results/output.txt
+```
+
+### Download to Directory
+
+```bash
+# Downloads to ./logs/app.log
+vmsan download vm-abc123 /var/log/app.log --dest ./logs/
+```
+
+### Download Configuration
+
+```bash
+# Download config file
+vmsan download vm-abc123 /app/.env --dest ./config/
+
+# Download multiple configs (separate commands)
+vmsan download vm-abc123 /etc/nginx/nginx.conf --dest ./backups/
+vmsan download vm-abc123 /app/config.yaml --dest ./backups/
+```
+
+### Download Logs
+
+```bash
+# Download application log
+vmsan download vm-abc123 /var/log/app.log --dest ./logs/
+
+# Download system log
+vmsan download vm-abc123 /var/log/syslog --dest ./logs/system.log
+```
+
+## Output Example
+
+### Default Output
+
+```
+✓ Downloaded to ./output.txt (2048 bytes)
+```
+
+### With Verbose Logging
+
+```bash
+vmsan --verbose download vm-abc123 /app/data.json --dest ./results/
+# Remote path: /app/data.json
+# Downloading /app/data.json...
+# ✓ Downloaded to /home/user/results/data.json (15360 bytes)
+```
+
+### JSON Output
+
+```bash
+vmsan --json download vm-abc123 /app/output.txt --dest ./results/
+```
+
+```json
+{
+  "vmId": "vm-abc123def456",
+  "remotePath": "/app/output.txt",
+  "localPath": "/home/user/results/output.txt"
+}
+```
+
+## Destination Path Behavior
+
+### No --dest Flag
+
+```bash
+vmsan download vm-abc123 /app/data/output.txt
+# Downloads to: ./output.txt
+```
+
+### Directory Path (ends with /)
+
+```bash
+vmsan download vm-abc123 /app/output.txt --dest ./results/
+# Downloads to: ./results/output.txt
+```
+
+### Existing Directory
+
+```bash
+mkdir -p ./results
+vmsan download vm-abc123 /app/output.txt --dest ./results
+# Downloads to: ./results/output.txt
+```
+
+### File Path
+
+```bash
+vmsan download vm-abc123 /app/output.txt --dest ./my-file.txt
+# Downloads to: ./my-file.txt
+```
+
+### Nested Path (auto-creates parent)
+
+```bash
+vmsan download vm-abc123 /app/output.txt --dest ./a/b/c/file.txt
+# Creates ./a/b/c/ and downloads to: ./a/b/c/file.txt
+```
+
+## Error Handling
+
+### File Not Found on VM
+
+```bash
+vmsan download vm-abc123 /nonexistent.txt
+# Error: File not found on VM: /nonexistent.txt
+```
+
+### VM Not Running
+
+```bash
+vmsan download vm-stopped /app/file.txt
+# Error: VM not running: vm-stopped
+```
+
+### VM Not Found
+
+```bash
+vmsan download vm-invalid /app/file.txt
+# Error: VM not found: vm-invalid
+```
+
+### Remote Path Missing
+
+```bash
+vmsan download vm-abc123
+# Error: Remote file path is required.
+```
+
+### Agent Not Ready
+
+```bash
+vmsan download vm-abc123 /app/file.txt
+# Waiting for agent...
+# (waits until agent becomes available)
+```
+
+## Use Cases
+
+### Retrieve Build Artifacts
+
+```bash
+# Build in VM
+vmsan exec --workdir /app vm-abc123 npm run build
+
+# Download build output
+vmsan download vm-abc123 /app/dist/bundle.js --dest ./dist/
+```
+
+### Download Logs for Analysis
+
+```bash
+# Download application logs
+vmsan download vm-abc123 /var/log/app.log --dest ./logs/
+
+# Analyze locally
+grep ERROR ./logs/app.log
+```
+
+### Backup Configuration
+
+```bash
+# Download configs for backup
+vmsan download vm-abc123 /app/.env --dest ./backups/
+vmsan download vm-abc123 /etc/nginx/nginx.conf --dest ./backups/
+```
+
+### Download Data Processing Results
+
+```bash
+# Upload input data
+vmsan upload vm-abc123 input.csv --dest /data
+
+# Process data in VM
+vmsan exec --workdir /data vm-abc123 python3 process.py input.csv
+
+# Download results
+vmsan download vm-abc123 /data/output.csv --dest ./results/
+```
+
+### Download Database Dumps
+
+```bash
+# Create dump in VM
+vmsan exec vm-abc123 pg_dump mydb > /tmp/backup.sql
+
+# Download dump
+vmsan download vm-abc123 /tmp/backup.sql --dest ./backups/
+```
+
+## Workflow Patterns
+
+### Build and Deploy
+
+```bash
+# 1. Upload source code
+vmsan upload vm-abc123 src/ --dest /app/src
+
+# 2. Build in VM
+vmsan exec --workdir /app vm-abc123 npm run build
+
+# 3. Download artifacts
+vmsan download vm-abc123 /app/dist/bundle.js --dest ./dist/
+```
+
+### Data Processing Pipeline
+
+```bash
+# 1. Upload data
+vmsan upload vm-abc123 input.csv --dest /data
+
+# 2. Process
+vmsan exec vm-abc123 python3 /app/process.py /data/input.csv
+
+# 3. Download results
+vmsan download vm-abc123 /data/output.csv --dest ./results/
+vmsan download vm-abc123 /data/report.pdf --dest ./results/
+```
+
+### Log Collection
+
+```bash
+# Download all logs
+vmsan download vm-abc123 /var/log/app.log --dest ./logs/
+vmsan download vm-abc123 /var/log/error.log --dest ./logs/
+vmsan download vm-abc123 /var/log/access.log --dest ./logs/
+
+# Analyze locally
+cat ./logs/*.log | grep ERROR
+```
+
+### Configuration Snapshot
+
+```bash
+# Create backup directory
+mkdir -p ./vm-backup/$(date +%Y%m%d)
+
+# Download all configs
+vmsan download vm-abc123 /app/.env --dest ./vm-backup/$(date +%Y%m%d)/
+vmsan download vm-abc123 /app/config.yaml --dest ./vm-backup/$(date +%Y%m%d)/
+vmsan download vm-abc123 /etc/nginx/nginx.conf --dest ./vm-backup/$(date +%Y%m%d)/
+```
+
+## Performance Considerations
+
+### File Size
+
+Files are loaded into memory before download. For very large files:
+
+1. Use alternative methods (scp, rsync via SSH)
+2. Compress files before downloading:
+   ```bash
+   vmsan exec vm-abc123 gzip /data/large-file.csv
+   vmsan download vm-abc123 /data/large-file.csv.gz --dest ./
+   gunzip ./large-file.csv.gz
+   ```
+
+### Multiple Files
+
+To download multiple files, run separate commands or create an archive:
+
+```bash
+# Option 1: Separate commands
+vmsan download vm-abc123 /app/file1.txt --dest ./
+vmsan download vm-abc123 /app/file2.txt --dest ./
+
+# Option 2: Archive in VM, download archive
+vmsan exec vm-abc123 tar -czf /tmp/files.tar.gz /app/*.txt
+vmsan download vm-abc123 /tmp/files.tar.gz --dest ./
+tar -xzf files.tar.gz
+```
+
+## Security
+
+### Authentication
+
+Download uses the agent token from VM state for secure authentication.
+
+### File Permissions
+
+Downloaded files have default local permissions. Sensitive files should be handled carefully:
+
+```bash
+vmsan download vm-abc123 /app/.env --dest ./config/
+chmod 600 ./config/.env
+```
+
+## Related Commands
+
+- [`vmsan upload`](/cli/upload) - Upload files to VM
+- [`vmsan exec`](/cli/exec) - Execute commands to generate files
+- [`vmsan connect`](/cli/connect) - Manage files interactively

@@ -1,0 +1,473 @@
+---
+title: Command Execution
+description: Execute commands in VMs with exec, interactive shells, and environment variables
+---
+
+Run commands inside VMs using `vmsan exec` for both one-off tasks and interactive sessions.
+
+## Basic Command Execution
+
+Execute a command and see its output:
+
+```bash
+vmsan exec <vm-id> <command> [args...]
+```
+
+### Simple Commands
+
+```bash
+# List files
+vmsan exec abc12345 ls -la /app/
+
+# Check processes
+vmsan exec abc12345 ps aux
+
+# View file contents
+vmsan exec abc12345 cat /etc/os-release
+
+# Run a script
+vmsan exec abc12345 python /app/script.py
+```
+
+### Command with Arguments
+
+```bash
+vmsan exec abc12345 node server.js --port 3000
+```
+
+### Shell Pipelines
+
+Use `bash -c` for complex commands:
+
+```bash
+vmsan exec abc12345 bash -c "ps aux | grep node"
+vmsan exec abc12345 bash -c "find /app -name '*.js' | wc -l"
+```
+
+## Interactive Mode
+
+Launch an interactive shell with the `-i` (or `--interactive`) flag:
+
+```bash
+vmsan exec -i <vm-id> bash
+```
+
+### Interactive Bash Shell
+
+```bash
+vmsan exec -i abc12345 bash
+```
+
+This opens a full PTY session with:
+- Custom vmsan prompt showing VM ID
+- Full terminal support (colors, control codes)
+- Command history and editing
+- Signal handling (Ctrl+C, Ctrl+D)
+
+### Interactive Python REPL
+
+```bash
+vmsan exec -i abc12345 python
+```
+
+### Interactive Node.js REPL
+
+```bash
+vmsan exec -i abc12345 node
+```
+
+<Note>
+  Interactive mode requires a TTY. It will fail if you redirect stdin/stdout or run in a non-interactive environment.
+</Note>
+
+## Running with Sudo
+
+Execute commands as root using `--sudo`:
+
+```bash
+vmsan exec --sudo abc12345 apt-get update
+vmsan exec --sudo abc12345 systemctl restart nginx
+```
+
+Combine with interactive mode:
+
+```bash
+vmsan exec -i --sudo abc12345 bash
+```
+
+This gives you a root shell inside the VM.
+
+## Environment Variables
+
+Inject environment variables using `--env` (or `-e`):
+
+### Single Variable
+
+```bash
+vmsan exec --env NODE_ENV=production abc12345 node server.js
+```
+
+### Multiple Variables
+
+```bash
+vmsan exec \
+  --env NODE_ENV=production \
+  --env PORT=3000 \
+  --env DEBUG=app:* \
+  abc12345 node server.js
+```
+
+### Short Flag Syntax
+
+```bash
+vmsan exec -e PORT=8080 -e HOST=0.0.0.0 abc12345 node server.js
+```
+
+### Environment in Interactive Mode
+
+```bash
+vmsan exec -i -e DEBUG=1 abc12345 bash
+```
+
+The variables are set before the shell starts.
+
+<Warning>
+  Environment variables are only scoped to the executed command. They don't persist across `exec` calls.
+</Warning>
+
+## Working Directory
+
+Specify a working directory with `--workdir` (or `-w`):
+
+```bash
+vmsan exec --workdir /app abc12345 npm start
+```
+
+### Combined with Other Flags
+
+```bash
+vmsan exec \
+  --workdir /app \
+  --env NODE_ENV=production \
+  abc12345 node server.js
+```
+
+### Interactive with Custom Workdir
+
+```bash
+vmsan exec -i --workdir /var/log abc12345 bash
+```
+
+The shell starts in `/var/log`.
+
+## Exit Codes
+
+vmsan preserves the exit code of the executed command:
+
+```bash
+vmsan exec abc12345 false
+echo $?  # 1
+
+vmsan exec abc12345 true
+echo $?  # 0
+
+vmsan exec abc12345 ls /nonexistent
+echo $?  # 2 (ls error code)
+```
+
+This is useful for scripting and CI/CD:
+
+```bash
+if vmsan exec abc12345 test -f /app/config.json; then
+  echo "Config exists"
+else
+  echo "Config missing"
+fi
+```
+
+## Streaming Output
+
+Command output streams in real-time:
+
+```bash
+vmsan exec abc12345 bash -c "for i in {1..5}; do echo \$i; sleep 1; done"
+```
+
+Output appears line-by-line as it's generated.
+
+### Stdout and Stderr
+
+Stdout and stderr are both displayed:
+
+```bash
+vmsan exec abc12345 bash -c "echo stdout; echo stderr >&2"
+```
+
+You can redirect them separately:
+
+```bash
+vmsan exec abc12345 some-command > stdout.log 2> stderr.log
+```
+
+## Timeout Extension
+
+For long-running commands in interactive mode, vmsan automatically extends the VM timeout (if set):
+
+```bash
+vmsan exec -i abc12345 bash
+```
+
+While the shell is active, the timeout is extended to prevent auto-shutdown.
+
+### Disable Timeout Extension
+
+```bash
+vmsan exec -i --no-extend-timeout abc12345 bash
+```
+
+<Note>
+  Timeout extension only applies to interactive mode and only if the VM was created with `--timeout`.
+</Note>
+
+## Signal Handling
+
+vmsan forwards signals to the running command:
+
+- **Ctrl+C (SIGINT)**: Terminates the command
+- **Ctrl+D (EOF)**: Closes interactive sessions
+- **SIGTERM**: Forwarded to the command
+
+Example:
+
+```bash
+vmsan exec abc12345 sleep 100
+# Press Ctrl+C to interrupt
+```
+
+## Use Cases
+
+### Run Tests
+
+```bash
+vmsan exec abc12345 bash -c "cd /app && npm test"
+```
+
+### Install Packages
+
+```bash
+vmsan exec --sudo abc12345 apt-get install -y curl git
+vmsan exec abc12345 pip install requests
+vmsan exec abc12345 npm install express
+```
+
+### Start Services
+
+```bash
+vmsan exec abc12345 bash -c "cd /app && npm start &"
+```
+
+### Debug Issues
+
+```bash
+vmsan exec -i abc12345 bash
+# Now interactively debug:
+# $ ps aux
+# $ cat /var/log/app.log
+# $ curl localhost:3000
+```
+
+### Run Database Migrations
+
+```bash
+vmsan exec --workdir /app --env DATABASE_URL=postgres://... abc12345 npm run migrate
+```
+
+### Monitor Logs
+
+```bash
+vmsan exec abc12345 tail -f /var/log/app.log
+```
+
+## Advanced Examples
+
+### Multi-line Script
+
+```bash
+vmsan exec abc12345 bash -c '
+  echo "Starting setup..."
+  apt-get update
+  apt-get install -y curl
+  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+  apt-get install -y nodejs
+  echo "Setup complete"
+'
+```
+
+### Conditional Execution
+
+```bash
+vmsan exec abc12345 bash -c '
+  if [ -f /app/config.json ]; then
+    echo "Config found"
+  else
+    echo "Config missing, creating..."
+    echo "{}" > /app/config.json
+  fi
+'
+```
+
+### Background Process
+
+```bash
+vmsan exec abc12345 bash -c "nohup /app/server > /var/log/server.log 2>&1 &"
+```
+
+### Environment from File
+
+```bash
+# Load env vars from local file
+export $(cat .env | xargs)
+vmsan exec \
+  --env "API_KEY=$API_KEY" \
+  --env "DB_HOST=$DB_HOST" \
+  abc12345 node server.js
+```
+
+## JSON Output
+
+For automation, use `--json`:
+
+```bash
+vmsan exec abc12345 echo hello --json
+```
+
+```json
+{
+  "vmId": "abc12345",
+  "mode": "non-interactive",
+  "command": "echo",
+  "args": ["hello"]
+}
+```
+
+## Troubleshooting
+
+### Command Not Found
+
+If a command isn't found:
+
+```bash
+✖ exec: command not found: foo
+```
+
+Install it first:
+
+```bash
+vmsan exec --sudo abc12345 apt-get install -y foo
+```
+
+### Interactive Mode Fails
+
+If `-i` fails with "requires a terminal":
+
+```bash
+✖ --interactive requires a terminal (TTY).
+```
+
+Ensure you're running in an interactive shell, not a script or CI environment.
+
+### Environment Variables Not Working
+
+If env vars aren't set:
+
+1. **Check syntax**: Use `KEY=VALUE` format:
+   ```bash
+   --env NODE_ENV=production
+   ```
+
+2. **Quote values with spaces**:
+   ```bash
+   --env "MESSAGE=hello world"
+   ```
+
+3. **Verify inside VM**:
+   ```bash
+   vmsan exec --env FOO=bar abc12345 printenv FOO
+   ```
+
+### Exit Code Always 0
+
+If exit codes are wrong:
+
+1. **Check command**: Ensure it actually fails:
+   ```bash
+   vmsan exec abc12345 false
+   echo $?  # Should be 1
+   ```
+
+2. **Avoid shell wrappers**: Don't use `|| true`:
+   ```bash
+   vmsan exec abc12345 false || true  # Always exits 0 (bad)
+   vmsan exec abc12345 false          # Exits 1 (good)
+   ```
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Use bash -c for complex commands" icon="terminal">
+    Wrap pipelines and multi-command scripts:
+    ```bash
+    vmsan exec abc12345 bash -c "cmd1 && cmd2 | cmd3"
+    ```
+  </Card>
+
+  <Card title="Set working directory" icon="folder-open">
+    Use `--workdir` instead of `cd`:
+    ```bash
+    vmsan exec --workdir /app abc12345 npm start
+    ```
+  </Card>
+
+  <Card title="Quote arguments with spaces" icon="quotes">
+    Protect arguments from shell expansion:
+    ```bash
+    vmsan exec abc12345 echo "hello world"
+    ```
+  </Card>
+
+  <Card title="Check exit codes" icon="circle-check">
+    Verify success in scripts:
+    ```bash
+    if vmsan exec abc12345 test -f /app/file; then
+      echo "File exists"
+    fi
+    ```
+  </Card>
+</CardGroup>
+
+## Comparison: exec vs connect
+
+| | `exec` | `connect` |
+|---|--------|----------|
+| **Purpose** | Run specific commands | Open interactive shell |
+| **TTY** | Optional (`-i` flag) | Always |
+| **Exit code** | Preserved from command | Always 0 |
+| **Streaming** | Real-time output | Full terminal |
+| **Use case** | Automation, scripts, one-off tasks | Debugging, exploration |
+
+### When to Use Exec
+
+- Running tests or builds
+- Installing packages
+- Executing scripts
+- CI/CD automation
+- Quick one-off commands
+
+### When to Use Connect
+
+- Interactive debugging
+- Exploring the VM filesystem
+- Manual configuration
+- Long troubleshooting sessions
+
+See the [Connect command reference](/cli/connect) for more on `vmsan connect`.

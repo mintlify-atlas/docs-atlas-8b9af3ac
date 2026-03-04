@@ -1,0 +1,191 @@
+---
+title: vmsan list
+description: List all VMs and their status
+---
+
+The `list` command displays all VMs managed by vmsan with their current status and resource allocation.
+
+## Usage
+
+```bash
+vmsan list
+vmsan ls  # alias
+```
+
+## Output Formats
+
+### Default Table View
+
+By default, `vmsan list` displays VMs in a formatted table:
+
+```bash
+vmsan list
+```
+
+### JSON Output
+
+Use the global `--json` flag for structured output:
+
+```bash
+vmsan --json list
+```
+
+## Example Output
+
+### Table Format
+
+```
+ID              STATUS   CREATED      MEMORY    VCPUS  RUNTIME      TIMEOUT    SNAPSHOT
+vm-abc123       running  2m ago       512 MiB   2      node22       58m        -
+vm-def456       running  1h ago       128 MiB   1      base         -          -
+vm-ghi789       stopped  5h ago       256 MiB   1      python3.13   -          snap-123
+vm-jkl012       creating 5s ago       1024 MiB  4      base         -          -
+vm-mno345       error    1d ago       512 MiB   2      node22       -          -
+```
+
+### JSON Format
+
+```json
+{
+  "count": 3,
+  "statuses": {
+    "running": 2,
+    "stopped": 1
+  },
+  "vms": [
+    {
+      "id": "vm-abc123def456",
+      "status": "running",
+      "createdAt": 1709567890000,
+      "memSizeMib": 512,
+      "vcpuCount": 2,
+      "runtime": "node22",
+      "timeoutAt": 1709571490000,
+      "snapshot": null
+    },
+    {
+      "id": "vm-def456ghi789",
+      "status": "running",
+      "createdAt": 1709564290000,
+      "memSizeMib": 128,
+      "vcpuCount": 1,
+      "runtime": "base",
+      "timeoutAt": null,
+      "snapshot": null
+    },
+    {
+      "id": "vm-ghi789jkl012",
+      "status": "stopped",
+      "createdAt": 1709549890000,
+      "memSizeMib": 256,
+      "vcpuCount": 1,
+      "runtime": "python3.13",
+      "timeoutAt": null,
+      "snapshot": "snap-123abc"
+    }
+  ]
+}
+```
+
+## Column Descriptions
+
+| Column | Description |
+|--------|-------------|
+| **ID** | Unique VM identifier |
+| **STATUS** | Current state: `running`, `stopped`, `creating`, or `error` |
+| **CREATED** | Time elapsed since VM creation |
+| **MEMORY** | Allocated memory in MiB |
+| **VCPUS** | Number of virtual CPUs |
+| **RUNTIME** | Runtime label (e.g., `base`, `node22`, `python3.13`) |
+| **TIMEOUT** | Time remaining until auto-shutdown (or `-` if none) |
+| **SNAPSHOT** | Snapshot ID if VM was restored from a snapshot (or `-`) |
+
+## VM Status Colors
+
+- **running**: Cyan - VM is active and running
+- **creating**: Magenta - VM is being created
+- **stopped**: Dim gray - VM is stopped
+- **error**: Red - VM encountered an error
+
+## Empty State
+
+When no VMs exist:
+
+```bash
+vmsan list
+# Output: No VMs found.
+```
+
+With JSON output:
+
+```json
+{
+  "count": 0,
+  "vms": []
+}
+```
+
+## Examples
+
+### List All VMs
+
+```bash
+vmsan list
+```
+
+### Get JSON Output
+
+```bash
+vmsan --json list
+```
+
+### Count Running VMs
+
+```bash
+vmsan --json list | jq '.statuses.running'
+# Output: 2
+```
+
+### Filter by Runtime
+
+```bash
+vmsan --json list | jq '.vms[] | select(.runtime == "node22")'
+```
+
+### Get All VM IDs
+
+```bash
+vmsan --json list | jq -r '.vms[].id'
+# Output:
+# vm-abc123def456
+# vm-def456ghi789
+# vm-ghi789jkl012
+```
+
+## Use Cases
+
+### Monitor VM Fleet
+
+```bash
+# Quick overview of all VMs
+vmsan list
+
+# Detailed JSON for scripting
+vmsan --json list > vms.json
+```
+
+### Check Resource Usage
+
+```bash
+vmsan --json list | jq '[.vms[] | {id, memory: .memSizeMib, vcpus: .vcpuCount}]'
+```
+
+### Find VMs by Status
+
+```bash
+# List only running VMs
+vmsan --json list | jq '.vms[] | select(.status == "running")'
+
+# Count stopped VMs
+vmsan --json list | jq '.statuses.stopped'
+```

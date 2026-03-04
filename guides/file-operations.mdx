@@ -1,0 +1,356 @@
+---
+title: File Operations
+description: Upload and download files between host and VM
+---
+
+vmsan provides built-in commands to transfer files to and from running VMs without requiring SSH or shared folders.
+
+## Uploading Files
+
+Upload local files to a VM with the `upload` command:
+
+```bash
+vmsan upload <vm-id> <local-file> [local-file-2] [...]
+```
+
+### Basic Upload
+
+```bash
+vmsan upload abc12345 ./app.js
+```
+
+By default, files are uploaded to `/root` inside the VM.
+
+### Specify Destination
+
+Use `--dest` (or `-d`) to specify a custom destination directory:
+
+```bash
+vmsan upload abc12345 ./config.json --dest /etc/myapp/
+```
+
+The destination directory must exist in the VM, or the upload will fail.
+
+### Upload Multiple Files
+
+Upload several files in one command:
+
+```bash
+vmsan upload abc12345 ./app.js ./package.json ./config.json --dest /app/
+```
+
+All files are uploaded to the same destination directory.
+
+### Example Output
+
+```bash
+$ vmsan upload abc12345 ./app.js ./package.json --dest /app/
+
+✔ Waiting for agent...
+⠋ Uploading 2 file(s) to /app/...
+✔ Uploaded 2 file(s) to /app/
+```
+
+## Downloading Files
+
+Download files from a VM to the local filesystem:
+
+```bash
+vmsan download <vm-id> <remote-file>
+```
+
+### Basic Download
+
+```bash
+vmsan download abc12345 /var/log/app.log
+```
+
+By default, the file is saved to the current directory with its original basename (`app.log`).
+
+### Specify Local Destination
+
+Use `--dest` (or `-d`) to specify where to save the file:
+
+```bash
+vmsan download abc12345 /var/log/app.log --dest ./logs/
+```
+
+If `--dest` ends with `/` or is an existing directory, the file is saved inside it with its original name. Otherwise, it's treated as a file path:
+
+```bash
+# Save as ./logs/app.log
+vmsan download abc12345 /var/log/app.log --dest ./logs/
+
+# Save as ./my-log.txt
+vmsan download abc12345 /var/log/app.log --dest ./my-log.txt
+```
+
+### Example Output
+
+```bash
+$ vmsan download abc12345 /var/log/app.log --dest ./logs/
+
+✔ Waiting for agent...
+⠋ Downloading /var/log/app.log...
+✔ Downloaded to ./logs/app.log (1024 bytes)
+```
+
+## How It Works
+
+File operations use the vmsan agent's HTTP API running inside the VM:
+
+<Steps>
+  <Step title="Agent readiness">
+    vmsan waits for the agent to become available on the guest IP.
+  </Step>
+
+  <Step title="File transfer">
+    Files are transferred over the host-guest network using HTTP.
+  </Step>
+
+  <Step title="Persistence">
+    Uploaded files are written to the VM's disk and persist across reboots (if the VM is stopped and started).
+  </Step>
+</Steps>
+
+<Note>
+  File transfers require the VM to be in the `running` state. The agent must be responding on the guest IP.
+</Note>
+
+## Use Cases
+
+### Deploy Application Code
+
+```bash
+# Upload source files
+vmsan upload abc12345 ./app/ --dest /app/
+
+# Upload dependencies
+vmsan upload abc12345 ./package.json ./package-lock.json --dest /app/
+
+# Install and run
+vmsan exec abc12345 bash -c "cd /app && npm install && npm start"
+```
+
+### Inject Configuration
+
+```bash
+# Upload config
+vmsan upload abc12345 ./production.env --dest /etc/myapp/.env
+
+# Start app with config
+vmsan exec abc12345 bash -c "source /etc/myapp/.env && /app/start.sh"
+```
+
+### Retrieve Logs
+
+```bash
+# Download application logs
+vmsan download abc12345 /var/log/app.log --dest ./logs/
+
+# Download system logs
+vmsan download abc12345 /var/log/syslog --dest ./logs/
+```
+
+### Backup Data
+
+```bash
+# Archive data inside VM
+vmsan exec abc12345 tar -czf /tmp/backup.tar.gz /data/
+
+# Download the archive
+vmsan download abc12345 /tmp/backup.tar.gz --dest ./backups/
+```
+
+### Upload Secrets
+
+```bash
+# Upload SSH keys
+vmsan upload abc12345 ./id_rsa --dest /root/.ssh/
+vmsan exec abc12345 chmod 600 /root/.ssh/id_rsa
+
+# Upload certificates
+vmsan upload abc12345 ./server.crt ./server.key --dest /etc/ssl/
+```
+
+## File Permissions
+
+Uploaded files are owned by `root:root` with default permissions:
+
+- Regular files: `0644` (rw-r--r--)
+- Directories: `0755` (rwxr-xr-x)
+
+To set custom permissions after upload:
+
+```bash
+vmsan upload abc12345 ./script.sh --dest /usr/local/bin/
+vmsan exec abc12345 chmod +x /usr/local/bin/script.sh
+```
+
+## Binary Files
+
+vmsan supports transferring binary files (executables, images, archives):
+
+```bash
+# Upload a compiled binary
+vmsan upload abc12345 ./myapp --dest /usr/local/bin/
+vmsan exec abc12345 chmod +x /usr/local/bin/myapp
+
+# Upload an archive
+vmsan upload abc12345 ./data.tar.gz --dest /tmp/
+vmsan exec abc12345 tar -xzf /tmp/data.tar.gz -C /app/
+```
+
+## Directory Uploads
+
+To upload an entire directory, first create an archive:
+
+```bash
+# Create archive locally
+tar -czf app.tar.gz ./app/
+
+# Upload archive
+vmsan upload abc12345 ./app.tar.gz --dest /tmp/
+
+# Extract inside VM
+vmsan exec abc12345 tar -xzf /tmp/app.tar.gz -C /
+```
+
+Alternatively, upload files individually:
+
+```bash
+for file in ./app/*; do
+  vmsan upload abc12345 "$file" --dest /app/
+done
+```
+
+## JSON Output
+
+For automation, use `--json` to get structured output:
+
+```bash
+vmsan upload abc12345 ./app.js --dest /app/ --json
+```
+
+```json
+{
+  "vmId": "abc12345",
+  "files": ["./app.js"],
+  "dest": "/app/"
+}
+```
+
+```bash
+vmsan download abc12345 /var/log/app.log --json
+```
+
+```json
+{
+  "vmId": "abc12345",
+  "remotePath": "/var/log/app.log",
+  "localPath": "/home/user/app.log"
+}
+```
+
+## Troubleshooting
+
+### Upload Fails: Directory Not Found
+
+If the destination directory doesn't exist:
+
+```bash
+✖ Failed to upload: destination directory does not exist
+```
+
+Create the directory first:
+
+```bash
+vmsan exec abc12345 mkdir -p /app/config/
+vmsan upload abc12345 ./config.json --dest /app/config/
+```
+
+### Download Fails: File Not Found
+
+If the remote file doesn't exist:
+
+```bash
+✖ File not found on VM: /var/log/missing.log
+```
+
+Verify the path:
+
+```bash
+vmsan exec abc12345 ls -la /var/log/
+```
+
+### Agent Not Responding
+
+If the agent isn't reachable:
+
+```bash
+✖ Failed to connect to agent at 172.16.1.2:8080
+```
+
+Check VM status:
+
+```bash
+vmsan list
+```
+
+Ensure the VM is running:
+
+```bash
+vmsan start abc12345
+```
+
+### Permission Denied
+
+If the agent can't write to the destination:
+
+```bash
+✖ Permission denied: /etc/readonly/file.txt
+```
+
+Upload to a writable location or use sudo:
+
+```bash
+vmsan upload abc12345 ./file.txt --dest /tmp/
+vmsan exec abc12345 --sudo mv /tmp/file.txt /etc/readonly/
+```
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Upload to /tmp first" icon="folder">
+    Upload to `/tmp` and move files with proper permissions:
+    ```bash
+    vmsan upload vm ./file --dest /tmp/
+    vmsan exec vm sudo mv /tmp/file /etc/
+    ```
+  </Card>
+
+  <Card title="Verify uploads" icon="check">
+    Confirm files arrived correctly:
+    ```bash
+    vmsan exec vm ls -lh /app/
+    vmsan exec vm cat /app/config.json
+    ```
+  </Card>
+
+  <Card title="Compress large transfers" icon="file-zipper">
+    For large directories, use compression:
+    ```bash
+    tar -czf data.tar.gz ./data/
+    vmsan upload vm data.tar.gz --dest /tmp/
+    vmsan exec vm tar -xzf /tmp/data.tar.gz
+    ```
+  </Card>
+
+  <Card title="Clean up after downloads" icon="trash">
+    Remove temporary files after downloading:
+    ```bash
+    vmsan download vm /tmp/backup.tar.gz
+    vmsan exec vm rm /tmp/backup.tar.gz
+    ```
+  </Card>
+</CardGroup>

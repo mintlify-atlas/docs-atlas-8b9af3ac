@@ -1,0 +1,332 @@
+---
+title: Available Runtimes
+description: Choose the right runtime for your VM workload
+---
+
+vmsan supports multiple pre-configured runtimes optimized for different use cases.
+
+## Runtime Overview
+
+| Runtime | Description | Default Image | Use Case |
+|---------|-------------|---------------|----------|
+| `base` | Minimal Ubuntu 24.04 environment | None | General-purpose, custom setups |
+| `node22` | Node.js 22.x environment | None | JavaScript/TypeScript applications |
+| `python3.13` | Python 3.13.x environment | None | Python scripts and applications |
+| `node22-demo` | Node.js 22 with welcome page | `node:22` | Quick demos, testing |
+
+## Base Runtime
+
+The default runtime with a minimal Ubuntu 24.04 rootfs.
+
+### Create a Base VM
+
+```bash
+vmsan create --runtime base
+```
+
+### What's Included
+
+- Ubuntu 24.04 base system
+- Basic utilities (`bash`, `ls`, `cat`, `grep`, etc.)
+- vmsan agent
+- systemd (init system)
+
+### Use Cases
+
+- Custom environments where you install your own tools
+- Minimal overhead for maximum control
+- Testing and experimentation
+- Base for building specialized images
+
+### Example: Install Custom Tools
+
+```bash
+vmsan create --runtime base --memory 512
+vmsan exec <vm-id> --sudo bash -c '
+  apt-get update
+  apt-get install -y curl git build-essential
+'
+```
+
+## Node.js 22 Runtime
+
+Pre-configured for Node.js applications.
+
+### Create a Node VM
+
+```bash
+vmsan create --runtime node22 --memory 512
+```
+
+### What's Included
+
+- Node.js 22.x
+- npm (Node Package Manager)
+- Common build tools
+
+### Use Cases
+
+- Running JavaScript/TypeScript applications
+- npm package testing
+- Web servers (Express, Fastify, etc.)
+- Build tools and bundlers
+
+### Example: Run a Node.js App
+
+```bash
+# Create VM
+vmsan create --runtime node22 --memory 512 --publish-port 3000
+
+# Upload app
+vmsan upload <vm-id> ./app.js ./package.json --dest /app/
+
+# Install dependencies
+vmsan exec <vm-id> bash -c "cd /app && npm install"
+
+# Start server
+vmsan exec <vm-id> bash -c "cd /app && node server.js"
+```
+
+### Example: Install Global Packages
+
+```bash
+vmsan exec <vm-id> npm install -g typescript ts-node
+vmsan exec <vm-id> tsc --version
+```
+
+## Python 3.13 Runtime
+
+Pre-configured for Python development.
+
+### Create a Python VM
+
+```bash
+vmsan create --runtime python3.13 --memory 256
+```
+
+### What's Included
+
+- Python 3.13.x
+- pip (Python Package Installer)
+- setuptools and wheel
+
+### Use Cases
+
+- Running Python scripts
+- Data processing and analysis
+- Machine learning model inference
+- API servers (Flask, FastAPI)
+
+### Example: Run a Python Script
+
+```bash
+# Create VM
+vmsan create --runtime python3.13
+
+# Upload script
+vmsan upload <vm-id> ./script.py --dest /app/
+
+# Run it
+vmsan exec <vm-id> python /app/script.py
+```
+
+### Example: Install Packages
+
+```bash
+vmsan exec <vm-id> pip install requests pandas
+vmsan exec <vm-id> python -c "import requests; print(requests.__version__)"
+```
+
+### Example: Virtual Environment
+
+```bash
+vmsan exec <vm-id> bash -c '
+  python -m venv /app/venv
+  source /app/venv/bin/activate
+  pip install flask
+'
+```
+
+## Node.js 22 Demo Runtime
+
+Special runtime that auto-configures a branded welcome page.
+
+### Create a Demo VM
+
+```bash
+vmsan create --runtime node22-demo --publish-port 8080
+```
+
+### What's Different
+
+- Automatically selects `node:22` Docker image
+- Injects a welcome page served on port 8080
+- Displays VM info (ID, IP, ports)
+
+### What's Included
+
+- Node.js 22.x
+- npm
+- Pre-configured HTTP server
+- Branded vmsan welcome page
+
+### Use Cases
+
+- Quick demos and presentations
+- Testing network connectivity
+- Validating port forwarding
+- Showcasing vmsan capabilities
+
+### Example Output
+
+After creating a `node22-demo` VM with `--publish-port 8080`, visit `http://localhost:8080` to see a welcome page with:
+
+- VM ID
+- Guest IP
+- Published ports
+- Runtime information
+
+<Warning>
+  If you create a `node22-demo` VM without `--publish-port`, the welcome page won't be accessible externally.
+</Warning>
+
+## Combining Runtimes with Docker Images
+
+You can combine any runtime with `--from-image`:
+
+```bash
+vmsan create --runtime node22 --from-image node:22-alpine
+```
+
+The runtime label is used for metadata and identification, while the image provides the actual filesystem.
+
+### Example: Custom Python Image
+
+```bash
+vmsan create --runtime python3.13 --from-image python:3.13-slim
+```
+
+### Example: Override node22-demo Image
+
+```bash
+vmsan create --runtime node22-demo --from-image node:22-slim --publish-port 8080
+```
+
+The welcome page is still injected, but the base filesystem comes from `node:22-slim`.
+
+## Choosing a Runtime
+
+<Steps>
+  <Step title="Identify your workload">
+    Determine what language or environment you need:
+    - JavaScript/TypeScript → `node22`
+    - Python → `python3.13`
+    - Custom or multi-language → `base`
+    - Quick demo → `node22-demo`
+  </Step>
+
+  <Step title="Check memory requirements">
+    Different runtimes have different memory needs:
+    - `base`: 128 MiB (minimum)
+    - `node22`: 512 MiB (recommended)
+    - `python3.13`: 256 MiB (recommended)
+    - `node22-demo`: 512 MiB (recommended)
+  </Step>
+
+  <Step title="Consider using Docker images">
+    For more control, use `--from-image`:
+    ```bash
+    vmsan create --runtime node22 --from-image node:22-alpine
+    ```
+  </Step>
+</Steps>
+
+## Runtime Metadata
+
+The runtime is stored in the VM state and visible in `vmsan list`:
+
+```bash
+vmsan list
+```
+
+```
+ID        STATUS   RUNTIME       VCPUS  MEMORY   GUEST IP
+abc12345  running  node22        2      512 MiB  172.16.1.2
+def67890  running  python3.13    1      256 MiB  172.16.2.2
+```
+
+It's also available in JSON output:
+
+```bash
+vmsan list --json
+```
+
+```json
+{
+  "vms": [
+    {
+      "id": "abc12345",
+      "runtime": "node22",
+      "status": "running"
+    }
+  ]
+}
+```
+
+## Custom Runtime Labels
+
+You can use any string as a runtime label for organizational purposes:
+
+```bash
+vmsan create --runtime my-custom-runtime --from-image alpine:latest
+```
+
+However, only the predefined runtimes (`base`, `node22`, `python3.13`, `node22-demo`) are officially supported and validated.
+
+<Note>
+  Custom runtime labels are allowed but may not receive special handling or validation.
+</Note>
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Use the right runtime for your language" icon="code">
+    Match the runtime to your workload:
+    ```bash
+    vmsan create --runtime node22  # For Node.js
+    vmsan create --runtime python3.13  # For Python
+    ```
+  </Card>
+
+  <Card title="Allocate sufficient memory" icon="memory">
+    Ensure your VM has enough memory:
+    ```bash
+    vmsan create --runtime node22 --memory 512
+    ```
+  </Card>
+
+  <Card title="Combine with Docker images" icon="docker">
+    Use `--from-image` for specific versions:
+    ```bash
+    vmsan create --runtime python3.13 --from-image python:3.13.1-alpine
+    ```
+  </Card>
+
+  <Card title="Label for organization" icon="tag">
+    Use `--project` to group VMs by runtime or purpose:
+    ```bash
+    vmsan create --runtime node22 --project web-app
+    ```
+  </Card>
+</CardGroup>
+
+## Future Runtimes
+
+vmsan may support additional runtimes in the future:
+
+- `go1.23` - Go development environment
+- `rust` - Rust toolchain
+- `java21` - Java 21 JDK
+- `ruby3.3` - Ruby 3.3 environment
+
+Stay tuned for updates!

@@ -1,0 +1,375 @@
+---
+title: Configuration
+description: Configuration options and environment variables for vmsan
+---
+
+## Environment Variables
+
+### VMSAN_DIR
+
+Override the default vmsan installation directory (`~/.vmsan`):
+
+```bash
+export VMSAN_DIR=/opt/vmsan
+vmsan create --runtime node22
+```
+
+This affects all path resolution including:
+- VM state storage
+- Jailer chroot directories
+- Binary locations (firecracker, jailer, agent)
+- Kernels and rootfs images
+- Registry cache
+- Snapshots
+
+See `src/paths.ts:24-41` for the resolution logic.
+
+### SUDO_USER
+
+When running vmsan with `sudo`, the `SUDO_USER` environment variable is automatically detected to resolve the correct home directory:
+
+```bash
+# Automatically uses /home/alice/.vmsan even under sudo
+sudo vmsan create
+```
+
+## Directory Structure
+
+The vmsan directory structure (default: `~/.vmsan/`):
+
+```
+~/.vmsan/
+├── vms/              # VM state files (JSON)
+│   ├── vm-abc123.json
+│   └── vm-def456.json
+├── jailer/           # Firecracker jailer chroot directories
+│   ├── vm-abc123/
+│   └── vm-def456/
+├── bin/              # Binaries
+│   ├── firecracker
+│   ├── jailer
+│   └── vmsan-agent
+├── kernels/          # VM kernel images
+│   └── vmlinux
+├── rootfs/           # Base root filesystems
+│   ├── base.ext4
+│   ├── node22.ext4
+│   └── python3.13.ext4
+├── registry/         # Docker image rootfs cache
+│   └── rootfs/
+│       └── sha256-<hash>.ext4
+├── snapshots/        # VM snapshots
+│   └── <snapshot-id>/
+│       ├── snapshot_file
+│       └── mem_file
+└── seccomp/          # Seccomp filters
+    └── default.json
+```
+
+See `src/paths.ts:5-18` for the `VmsanPaths` interface.
+
+## Path Configuration
+
+When using vmsan programmatically, you can override individual paths:
+
+```typescript
+import { createVmsan, vmsanPaths } from "vmsan";
+
+const customPaths = vmsanPaths("/custom/base/dir");
+
+const vmsan = await createVmsan({
+  paths: customPaths,
+});
+
+// Or provide a string for automatic resolution
+const vmsan = await createVmsan({
+  paths: "/custom/base/dir",
+});
+```
+
+**Available paths:**
+
+```typescript
+interface VmsanPaths {
+  baseDir: string;         // Base directory (~/.vmsan)
+  vmsDir: string;          // VM state storage
+  jailerBaseDir: string;   // Jailer chroot base
+  binDir: string;          // Binaries directory
+  agentBin: string;        // Agent binary path
+  kernelsDir: string;      // Kernel images
+  rootfsDir: string;       // Base rootfs images
+  registryDir: string;     // Docker image cache
+  snapshotsDir: string;    // Snapshot storage
+  seccompDir: string;      // Seccomp filters
+  seccompFilter: string;   // Default seccomp filter
+  agentPort: number;       // Agent HTTP port (9119)
+}
+```
+
+## VM State Storage
+
+### File-based Storage (Default)
+
+By default, vmsan uses `FileVmStateStore` which stores VM state as JSON files in `~/.vmsan/vms/`:
+
+```json
+{
+  "id": "vm-abc123",
+  "project": "my-project",
+  "runtime": "node22",
+  "status": "running",
+  "pid": 12345,
+  "vcpuCount": 2,
+  "memSizeMib": 512,
+  "diskSizeGb": 10,
+  "kernel": "/home/user/.vmsan/kernels/vmlinux",
+  "rootfs": "/home/user/.vmsan/rootfs/node22.ext4",
+  "apiSocket": "/home/user/.vmsan/jailer/vm-abc123/root/run/firecracker.socket",
+  "chrootDir": "/home/user/.vmsan/jailer/vm-abc123",
+  "network": {
+    "tapDevice": "vmsan0",
+    "hostIp": "172.16.0.1",
+    "guestIp": "172.16.0.2",
+    "subnetMask": "255.255.255.252",
+    "macAddress": "02:FC:00:00:00:00",
+    "networkPolicy": "allow-all",
+    "allowedDomains": [],
+    "allowedCidrs": [],
+    "deniedCidrs": [],
+    "publishedPorts": [3000, 8080],
+    "bandwidthMbit": 100,
+    "netnsName": "vmsan-vm-abc123"
+  },
+  "snapshot": null,
+  "timeoutMs": 300000,
+  "timeoutAt": "2026-03-04T15:30:00.000Z",
+  "createdAt": "2026-03-04T15:00:00.000Z",
+  "error": null,
+  "agentToken": "a1b2c3d4...",
+  "agentPort": 9119
+}
+```
+
+### In-Memory Storage
+
+For testing or ephemeral use cases:
+
+```typescript
+import { createVmsan, MemoryVmStateStore } from "vmsan";
+
+const vmsan = await createVmsan({
+  store: new MemoryVmStateStore(),
+});
+```
+
+### Custom Storage Backend
+
+Implement the `VmStateStore` interface for custom storage (see [Programmatic API](/advanced/programmatic-api#custom-state-store)).
+
+## Network Configuration
+
+### Network Slots
+
+vmsan allocates network slots (0-254) for VM isolation. Each VM gets a `/30` subnet:
+
+- Slot 0: `172.16.0.0/30` (host: `.1`, guest: `.2`)
+- Slot 1: `172.16.1.0/30` (host: `.1`, guest: `.2`)
+- Slot 2: `172.16.2.0/30` (host: `.1`, guest: `.2`)
+- ...
+- Slot 254: `172.16.254.0/30`
+
+Slots are automatically allocated and freed. See `src/lib/vm-state.ts:55-73` for the allocation logic.
+
+### Network Policies
+
+**allow-all** (default):
+- No egress restrictions
+- VM can access any external resource
+
+**deny-all**:
+- All egress traffic blocked except:
+  - Host communication (`172.16.X.1`)
+  - DNS (UDP port 53)
+  - ICMP (ping)
+
+**custom**:
+- Specify allowed domains and CIDR ranges
+- Example:
+  ```bash
+  vmsan create \
+    --network-policy custom \
+    --domain '*.npmjs.org' \
+    --domain 'api.github.com' \
+    --allow-cidr '10.0.0.0/8' \
+    --deny-cidr '169.254.0.0/16'
+  ```
+
+### Network Namespace Isolation
+
+By default, each VM runs in its own network namespace for isolation. Disable with:
+
+```bash
+vmsan create --disable-netns
+```
+
+Or programmatically:
+
+```typescript
+await vmsan.create({ disableNetns: true });
+```
+
+## Security Configuration
+
+### Jailer
+
+Firecracker runs inside a jailer chroot with the following isolation:
+
+- **User namespace**: Each VM runs as a unique UID/GID
+- **PID namespace**: Isolated process tree (disable: `--disable-pid-ns`)
+- **Network namespace**: Isolated networking (disable: `--disable-netns`)
+- **Chroot**: Minimal filesystem with only required files
+
+### Seccomp Filtering
+
+vmsan applies seccomp filters to restrict syscalls. The default filter is located at `~/.vmsan/seccomp/default.json`.
+
+Disable seccomp:
+
+```bash
+vmsan create --disable-seccomp
+```
+
+Or programmatically:
+
+```typescript
+await vmsan.create({ disableSeccomp: true });
+```
+
+### Cgroup Limits
+
+vmsan enforces CPU and memory limits via cgroups:
+
+```typescript
+// From src/services/vm.ts:773-779
+{
+  cpuQuotaUs: vcpus * 100000,    // 100% per vCPU
+  cpuPeriodUs: 100000,            // 100ms period
+  memoryBytes: (memMib + 5) * 1024 * 1024  // +5 MiB VMM overhead
+}
+```
+
+Disable cgroup limits:
+
+```bash
+vmsan create --disable-cgroup
+```
+
+## Resource Limits
+
+### VM Defaults
+
+```typescript
+// From src/services/vm.ts:144-154
+const vcpus = opts.vcpus ?? 1;
+const memMib = opts.memMib ?? 128;
+const diskSizeGb = opts.diskSizeGb ?? 10;
+const runtime = opts.runtime ?? "base";
+const networkPolicy = opts.networkPolicy ?? "allow-all";
+```
+
+### Maximum Limits
+
+- **Max VMs**: 255 (limited by network slots)
+- **Max vCPUs**: Limited by host CPU count
+- **Max Memory**: Limited by host memory
+- **Max Disk**: Limited by host filesystem
+
+## Agent Configuration
+
+### Agent Port
+
+The in-VM agent listens on port `9119` by default. This is configured in `src/paths.ts:57`:
+
+```typescript
+agentPort: 9119
+```
+
+### Agent Token
+
+Each VM gets a unique 64-character hex token for agent authentication:
+
+```typescript
+// From src/services/vm.ts:173
+const agentToken = existsSync(paths.agentBin)
+  ? randomBytes(32).toString("hex")
+  : null;
+```
+
+If the agent binary is missing at VM creation time, no token is generated and agent operations will fail.
+
+## Timeout Configuration
+
+VMs can be configured with an auto-kill timeout:
+
+```bash
+vmsan create --timeout 5m
+```
+
+Or programmatically:
+
+```typescript
+await vmsan.create({
+  timeoutMs: 300000, // 5 minutes
+});
+```
+
+When the timeout expires, a background process (`timeout-killer`) sends SIGKILL to the VM process and updates the state to `stopped`.
+
+## Logger Configuration
+
+Control logging verbosity:
+
+### CLI
+
+```bash
+# Verbose output (shows debug logs)
+vmsan --verbose create
+
+# JSON output (disables pretty logging)
+vmsan --json list
+```
+
+### Programmatic
+
+```typescript
+import { createVmsan, createDefaultLogger, createSilentLogger } from "vmsan";
+
+// Default logger (consola)
+const vmsan = await createVmsan({
+  logger: createDefaultLogger(),
+});
+
+// Silent logger (no output)
+const vmsan = await createVmsan({
+  logger: createSilentLogger(),
+});
+
+// Custom logger
+const vmsan = await createVmsan({
+  logger: {
+    debug: (...args) => {},
+    info: console.log,
+    success: console.log,
+    warn: console.warn,
+    error: console.error,
+    start: console.log,
+    box: (msg) => console.log(msg),
+    withTag: (tag) => customLogger,
+  },
+});
+```
+
+## Next Steps
+
+- [Programmatic API](/advanced/programmatic-api)
+- [Troubleshooting](/advanced/troubleshooting)

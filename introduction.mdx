@@ -1,0 +1,114 @@
+---
+title: Introduction
+description: Overview of vmsan, a Firecracker microVM sandbox toolkit for creating isolated environments in milliseconds
+---
+
+## What is vmsan?
+
+vmsan is a Firecracker microVM sandbox toolkit that lets you create, manage, and connect to isolated microVMs from the command line. It provides hardware-level isolation with millisecond boot times and zero configuration required.
+
+With vmsan, you can boot a sandboxed VM in under 200ms, run commands, transfer files, and open interactive shells — no SSH required.
+
+## Key features
+
+vmsan combines the security of full virtualization with the speed and simplicity of containers:
+
+<CardGroup cols={2}>
+  <Card title="Millisecond boot" icon="bolt">
+    Firecracker microVMs start in less than 200ms
+  </Card>
+  <Card title="Security isolation" icon="shield">
+    jailer, seccomp, cgroups, and per-VM network namespaces
+  </Card>
+  <Card title="Interactive shell" icon="terminal">
+    WebSocket PTY with full terminal support
+  </Card>
+  <Card title="File transfer" icon="folder">
+    Upload and download without SSH
+  </Card>
+  <Card title="Docker images" icon="docker">
+    Build rootfs from any OCI image with `--from-image`
+  </Card>
+  <Card title="Command execution" icon="play">
+    Run commands with streaming output, env injection, and sudo
+  </Card>
+  <Card title="Multiple runtimes" icon="layer-group">
+    `base`, `node22`, `python3.13`, and more
+  </Card>
+  <Card title="JSON output" icon="code">
+    `--json` flag for scripting and automation
+  </Card>
+</CardGroup>
+
+## When to use vmsan
+
+vmsan is ideal for scenarios that require strong isolation without sacrificing performance:
+
+### AI code execution
+
+Run untrusted AI-generated code in isolated VMs. Each VM gets its own kernel, preventing container escapes that could compromise your host.
+
+### Multi-tenant workloads
+
+Provide customers with isolated compute environments. Hardware-level isolation ensures tenant separation without the overhead of traditional VMs.
+
+### Security testing
+
+Analyze malware, test exploits, or run security tools in disposable VMs that boot in milliseconds and can be destroyed instantly.
+
+### CI/CD pipelines
+
+Run build and test jobs in clean, isolated environments. Each job gets a fresh VM with predictable state.
+
+## How vmsan compares
+
+| Feature | vmsan | Docker | gVisor | Kata Containers | Vagrant |
+|---------|-------|--------|--------|-----------------|----------|
+| **Isolation level** | Hardware (KVM) | Shared kernel | User-space kernel | Hardware (QEMU/CH) | Hardware (VBox/VMware) |
+| **Boot time** | ~125ms | ~50ms | ~5ms | ~200ms+ | 30-60s |
+| **Setup complexity** | One command | Low | Medium | High | Medium |
+| **Security model** | Jailer + seccomp + cgroups + dedicated kernel | Namespaces + cgroups | Syscall filtering | Full VM + nested containers | Full VM |
+| **Network isolation** | Built-in policies (allow/deny/custom) | Manual (iptables) | Inherits Docker | Manual | NAT/bridged |
+| **Docker image support** | `--from-image` | Native | Via runsc | Via containerd | None |
+| **Interactive shell** | WebSocket PTY | exec | exec | exec | SSH |
+| **Memory overhead** | ~5 MiB per VM | ~1 MiB | ~15 MiB | ~30 MiB+ | 512 MiB+ |
+| **Best for** | AI sandboxing, untrusted code, multi-tenant | General workloads | K8s hardening | K8s compliance | Dev environments |
+
+### Why choose vmsan?
+
+Docker shares the host kernel — a container escape means game over. gVisor intercepts syscalls in user-space, reducing attack surface but not eliminating it. Kata Containers provides real VM isolation but requires complex orchestration (containerd, shimv2, K8s). Vagrant boots full VMs that take 30+ seconds and hundreds of MBs.
+
+vmsan gives you **hardware-level isolation** with Firecracker's minimal attack surface (< 50k lines of code), boots in **milliseconds**, and requires **zero configuration** — install and go.
+
+## Architecture
+
+vmsan uses a simple but powerful architecture:
+
+1. **vmsan CLI** uses [Firecracker](https://github.com/firecracker-microvm/firecracker) to create lightweight microVMs with a jailer for security isolation
+2. Each VM gets a TAP network device with its own `/30` subnet (`172.16.{slot}.0/30`)
+3. A Go-based **agent** runs inside the VM, exposing an HTTP API for command execution, file operations, and shell access
+4. The CLI communicates with the agent over the host-guest network
+
+State is persisted in `~/.vmsan/`:
+
+```
+~/.vmsan/
+  vms/          VM state files (JSON)
+  jailer/       Chroot directories
+  bin/          Agent binary, Firecracker, Jailer
+  kernels/      VM kernel images
+  rootfs/       Base root filesystems
+  registry/     Docker image rootfs cache
+  snapshots/    VM snapshots
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install Firecracker, kernel, rootfs, and the vmsan CLI
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Create your first VM in under 5 minutes
+  </Card>
+</CardGroup>

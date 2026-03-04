@@ -1,0 +1,254 @@
+---
+title: vmsan connect
+description: Connect to a running VM shell session
+---
+
+The `connect` command opens an interactive shell session to a running VM.
+
+## Usage
+
+```bash
+vmsan connect <vm-id> [--session <session-id>]
+```
+
+## Arguments
+
+<ParamField path="vm-id" type="string" required>
+  The ID of the running VM to connect to
+  
+  ```bash
+  vmsan connect vm-abc123def456
+  ```
+</ParamField>
+
+## Flags
+
+<ParamField path="--session" type="string">
+  Attach to an existing shell session ID
+  
+  Alias: `-s`
+  
+  Resume a previously detached session instead of starting a new one.
+  
+  ```bash
+  vmsan connect vm-abc123 --session sess-xyz789
+  vmsan connect vm-abc123 -s sess-xyz789
+  ```
+</ParamField>
+
+## Examples
+
+### Basic Connection
+
+```bash
+# Connect to VM
+vmsan connect vm-abc123def456
+```
+
+### Resume Session
+
+```bash
+# First connection creates a session
+vmsan connect vm-abc123
+# ... work in the shell ...
+# Detach (exit without killing session)
+
+# Later, resume the session
+vmsan connect vm-abc123 --session sess-xyz789
+```
+
+### After VM Creation
+
+```bash
+# Create and connect immediately
+sudo vmsan create --from-image ubuntu:latest --connect
+
+# Or connect separately
+sudo vmsan create --from-image ubuntu:latest
+vmsan connect vm-abc123  # use VM ID from create output
+```
+
+## Shell Session Features
+
+### PTY Allocation
+
+The connection uses a pseudo-TTY (PTY) for a full interactive shell experience:
+
+- Line editing and history (up/down arrows)
+- Job control (Ctrl+Z, bg, fg)
+- Terminal resizing
+- Color output
+
+### Session Persistence
+
+When you exit a session gracefully, you can resume it later:
+
+```bash
+vmsan connect vm-abc123
+# Work in the shell
+# Type 'exit' or press Ctrl+D
+
+# Output on exit:
+# Resume this session with:
+#   vmsan connect vm-abc123 --session sess-xyz789
+```
+
+### Session Cleanup
+
+If a session is destroyed (e.g., shell process terminated), it cannot be resumed.
+
+## Output Example
+
+### Successful Connection
+
+```bash
+vmsan connect vm-abc123
+# Connecting to vm-abc123...
+# Connected to vm-abc123def456
+
+root@vm-abc123:~# 
+```
+
+### Resume Session
+
+```bash
+vmsan connect vm-abc123 --session sess-xyz789
+# Resuming session sess-xyz789...
+# Connected to vm-abc123def456
+
+root@vm-abc123:~# 
+```
+
+### Exit Message
+
+```bash
+root@vm-abc123:~# exit
+# Connection closed
+#
+# Resume this session with:
+#   vmsan connect vm-abc123 --session sess-xyz789
+```
+
+## Error Handling
+
+### VM Not Running
+
+```bash
+vmsan connect vm-stopped
+# Error: VM not running: vm-stopped
+```
+
+### VM Not Found
+
+```bash
+vmsan connect vm-invalid
+# Error: VM not found: vm-invalid
+```
+
+### Session Not Found
+
+```bash
+vmsan connect vm-abc123 --session invalid-session
+# Error: Session not found: invalid-session
+```
+
+### Agent Not Ready
+
+```bash
+vmsan connect vm-abc123
+# Waiting for agent to become ready...
+# (waits until agent is available)
+```
+
+## Use Cases
+
+### Interactive Development
+
+```bash
+# Connect and start developing
+vmsan connect vm-abc123
+root@vm-abc123:~# cd /app
+root@vm-abc123:/app# npm install
+root@vm-abc123:/app# npm run dev
+```
+
+### Debugging
+
+```bash
+# Connect to investigate issues
+vmsan connect vm-abc123
+root@vm-abc123:~# ps aux
+root@vm-abc123:~# tail -f /var/log/app.log
+root@vm-abc123:~# htop
+```
+
+### File Management
+
+```bash
+# Connect to manage files
+vmsan connect vm-abc123
+root@vm-abc123:~# ls -la /app
+root@vm-abc123:~# vim /app/config.yaml
+root@vm-abc123:~# chmod +x /app/script.sh
+```
+
+### Long-Running Tasks
+
+```bash
+# Start a long task, detach, and resume later
+vmsan connect vm-abc123
+root@vm-abc123:~# ./long-running-script.sh
+# Detach (Ctrl+D or exit)
+
+# Later, check on it
+vmsan connect vm-abc123 --session sess-xyz789
+```
+
+### Multiple Sessions
+
+```bash
+# Terminal 1: Main work
+vmsan connect vm-abc123
+
+# Terminal 2: Monitoring (new session)
+vmsan connect vm-abc123
+root@vm-abc123:~# tail -f /var/log/syslog
+```
+
+## Comparison with vmsan exec
+
+| Feature | `vmsan connect` | `vmsan exec -i` |
+|---------|----------------|------------------|
+| Interactive shell | Yes | Yes |
+| PTY allocation | Yes | Yes |
+| Session resumption | Yes | No |
+| Command execution | Shell only | Any command |
+| Simplicity | Simpler | More options |
+
+### When to Use connect
+
+- Quick shell access
+- Interactive exploration
+- Session persistence needed
+
+### When to Use exec
+
+- Run specific commands
+- Need custom environment/workdir
+- Sudo execution
+- Non-interactive tasks
+
+## Agent Dependency
+
+The `connect` command requires the vmsan agent to be running inside the VM:
+
+1. **Wait for Agent**: Automatically waits for agent to become ready
+2. **Agent Port**: Uses configured agent port (default from vmsan paths)
+3. **Authentication**: Uses the agent token from VM state
+
+## Related Commands
+
+- [`vmsan exec`](/cli/exec) - Execute specific commands (more flexible)
+- [`vmsan create --connect`](/cli/create) - Create VM and connect immediately
+- [`vmsan upload`](/cli/upload) - Upload files before connecting
+- [`vmsan download`](/cli/download) - Download files after working in shell

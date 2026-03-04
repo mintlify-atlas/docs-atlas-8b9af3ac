@@ -1,0 +1,245 @@
+---
+title: vmsan remove
+description: Remove one or more VMs (stops if running, then deletes)
+---
+
+The `remove` command permanently deletes one or more VMs. If VMs are running, they must be stopped first (or use `--force`).
+
+<Note>
+This command requires root privileges. Run with: `sudo env "PATH=$PATH" vmsan remove`
+</Note>
+
+## Usage
+
+```bash
+sudo vmsan remove <vm-id> [vm-id...]
+sudo vmsan rm <vm-id> [vm-id...]  # alias
+```
+
+## Arguments
+
+<ParamField path="vm-id" type="string" required>
+  One or more VM IDs to remove (space-separated)
+  
+  ```bash
+  # Remove single VM
+  sudo vmsan remove vm-abc123
+  
+  # Remove multiple VMs
+  sudo vmsan remove vm-abc123 vm-def456 vm-ghi789
+  ```
+</ParamField>
+
+## Flags
+
+<ParamField path="--force" type="boolean" default="false">
+  Force removal of running VMs (stops them first)
+  
+  Alias: `-f`
+  
+  ```bash
+  sudo vmsan remove --force vm-abc123
+  sudo vmsan rm -f vm-abc123  # same
+  ```
+</ParamField>
+
+## Examples
+
+### Remove Stopped VM
+
+```bash
+# Stop VM first
+sudo vmsan stop vm-abc123
+
+# Then remove
+sudo vmsan remove vm-abc123
+```
+
+### Force Remove Running VM
+
+```bash
+# Remove without stopping first
+sudo vmsan remove --force vm-abc123
+```
+
+### Remove Multiple VMs
+
+```bash
+sudo vmsan remove vm-abc123 vm-def456 vm-ghi789
+```
+
+### Remove with Alias
+
+```bash
+sudo vmsan rm -f vm-abc123
+```
+
+### Remove with JSON Output
+
+```bash
+sudo vmsan --json remove --force vm-abc123 vm-def456
+```
+
+## Output Example
+
+### Default Output
+
+```
+✓ Removed vm-abc123
+✓ Removed vm-def456
+```
+
+### JSON Output
+
+```json
+{
+  "vmIds": ["vm-abc123", "vm-def456"],
+  "results": [
+    { "vmId": "vm-abc123", "success": true },
+    { "vmId": "vm-def456", "success": true }
+  ]
+}
+```
+
+## Error Handling
+
+### Running VM Without Force
+
+```bash
+sudo vmsan remove vm-abc123
+# Error: Cannot remove running VM(s): vm-abc123. Stop them first or use --force (-f).
+```
+
+### VM Not Found
+
+```bash
+sudo vmsan remove vm-invalid
+# Error: VM(s) not found: vm-invalid
+```
+
+### Multiple Errors
+
+```bash
+sudo vmsan remove vm-abc123 vm-invalid vm-xyz999
+# Error: VM(s) not found: vm-invalid, vm-xyz999
+```
+
+### Partial Failures
+
+```bash
+sudo vmsan remove --force vm-1 vm-2 vm-3
+# ✓ Removed vm-1
+# ✗ Failed to remove vm-2: cleanup error
+# ✓ Removed vm-3
+# Exit code: 1
+```
+
+## Behavior
+
+### Sequential Execution
+
+VMs are removed sequentially (not in parallel):
+
+```bash
+sudo vmsan remove vm-1 vm-2 vm-3
+# Removes vm-1, then vm-2, then vm-3
+```
+
+### Force Flag Behavior
+
+With `--force`, running VMs are stopped before removal:
+
+```bash
+sudo vmsan remove --force vm-abc123
+# 1. Stops vm-abc123 if running
+# 2. Removes vm-abc123
+```
+
+### What Gets Deleted
+
+- VM state file (`/var/lib/vmsan/vms/<vm-id>.json`)
+- Rootfs image (if created from Docker image)
+- Network resources (TAP device, iptables rules)
+- Chroot directory and socket files
+
+<Warning>
+Removal is permanent. VM data and state cannot be recovered after removal.
+</Warning>
+
+## Use Cases
+
+### Clean Up Single VM
+
+```bash
+# Stop and remove
+sudo vmsan stop vm-abc123
+sudo vmsan remove vm-abc123
+
+# Or force remove in one step
+sudo vmsan remove --force vm-abc123
+```
+
+### Remove All Stopped VMs
+
+```bash
+# Get stopped VM IDs
+VMS=$(vmsan --json list | jq -r '.vms[] | select(.status == "stopped") | .id' | tr '\n' ' ')
+
+# Remove them
+sudo vmsan remove $VMS
+```
+
+### Remove All VMs (Clean Slate)
+
+```bash
+# Get all VM IDs
+VMS=$(vmsan --json list | jq -r '.vms[].id' | tr '\n' ' ')
+
+# Force remove all
+sudo vmsan remove --force $VMS
+```
+
+### Remove Old VMs
+
+```bash
+# Remove VMs older than 1 day (custom logic needed)
+vmsan --json list | jq -r '.vms[] | select(.createdAt < (now - 86400) | .id)' | xargs sudo vmsan remove --force
+```
+
+### Remove by Project
+
+```bash
+# Remove all VMs in a project
+vmsan --json list | jq -r '.vms[] | select(.project == "old-project") | .id' | xargs sudo vmsan remove --force
+```
+
+## Safety Checks
+
+### Confirmation Prompt
+
+vmsan does not prompt for confirmation. To add a safety check:
+
+```bash
+# Manual confirmation
+read -p "Remove vm-abc123? (y/n) " -n 1 -r
+echo
+if [[ $REPLY =~ ^[Yy]$ ]]; then
+  sudo vmsan remove --force vm-abc123
+fi
+```
+
+### Dry Run Simulation
+
+```bash
+# List what would be removed
+vmsan list
+
+# Then remove
+sudo vmsan remove --force vm-abc123
+```
+
+## Related Commands
+
+- [`vmsan stop`](/cli/stop) - Stop a VM without removing it
+- [`vmsan list`](/cli/list) - View all VMs before removal
+- [`vmsan create`](/cli/create) - Create a new VM

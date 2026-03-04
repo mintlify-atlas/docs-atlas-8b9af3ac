@@ -1,0 +1,631 @@
+---
+title: Troubleshooting
+description: Common issues and solutions when working with vmsan
+---
+
+## Installation Issues
+
+### Missing KVM Support
+
+**Error:**
+```
+ERR_SETUP_MISSING_BINARY: /dev/kvm not found
+```
+
+**Solution:**
+
+1. Verify KVM is available:
+   ```bash
+   ls -l /dev/kvm
+   ```
+
+2. Load KVM kernel module:
+   ```bash
+   # For Intel CPUs
+   sudo modprobe kvm_intel
+   
+   # For AMD CPUs
+   sudo modprobe kvm_amd
+   ```
+
+3. Add your user to the `kvm` group:
+   ```bash
+   sudo usermod -aG kvm $USER
+   newgrp kvm
+   ```
+
+### Missing Firecracker Binary
+
+**Error:**
+```
+ERR_SETUP_MISSING_BINARY: firecracker binary not found at ~/.vmsan/bin/firecracker
+```
+
+**Solution:**
+
+Run the install script:
+```bash
+curl -fsSL https://vmsan.dev/install | bash
+```
+
+Or manually download Firecracker:
+```bash
+mkdir -p ~/.vmsan/bin
+cd ~/.vmsan/bin
+wget https://github.com/firecracker-microvm/firecracker/releases/download/v1.10.1/firecracker-v1.10.1-x86_64.tgz
+tar xzf firecracker-v1.10.1-x86_64.tgz
+cp release-v1.10.1-x86_64/firecracker-v1.10.1-x86_64 firecracker
+cp release-v1.10.1-x86_64/jailer-v1.10.1-x86_64 jailer
+chmod +x firecracker jailer
+```
+
+### Missing Kernel or Rootfs
+
+**Error:**
+```
+ERR_SETUP_NO_KERNEL: No kernel found in ~/.vmsan/kernels/
+ERR_SETUP_NO_ROOTFS: No ext4 rootfs found in ~/.vmsan/rootfs/
+```
+
+**Solution:**
+
+The install script should download these automatically. If missing:
+
+```bash
+# Re-run install script
+curl -fsSL https://vmsan.dev/install | bash
+
+# Or specify custom kernel/rootfs
+vmsan create --kernel /path/to/vmlinux --rootfs /path/to/rootfs.ext4
+```
+
+### Missing Agent Binary
+
+**Error:**
+```
+ERR_VM_NO_AGENT_TOKEN: VM vm-abc123 has no agent token
+```
+
+**Why:** The vmsan-agent binary wasn't found at `~/.vmsan/bin/vmsan-agent` when the VM was created.
+
+**Solution:**
+
+1. Build the agent:
+   ```bash
+   cd agent
+   make install
+   ```
+
+2. Recreate the VM:
+   ```bash
+   vmsan remove vm-abc123
+   vmsan create --runtime node22
+   ```
+
+See `src/errors/vm.ts:61-67` for the error details.
+
+## VM Creation Issues
+
+### Permission Denied
+
+**Error:**
+```
+Permission denied while creating TAP device
+```
+
+**Solution:**
+
+vmsan requires root/sudo for TAP device networking:
+
+```bash
+sudo vmsan create --runtime node22
+```
+
+### Network Slots Exhausted
+
+**Error:**
+```
+ERR_VM_NETWORK_SLOTS_EXHAUSTED: No available network slots (max 255 VMs)
+```
+
+**Solution:**
+
+You've hit the 255 concurrent VM limit. Remove stopped VMs:
+
+```bash
+# List all VMs
+vmsan list
+
+# Remove stopped VMs
+vmsan remove vm-abc123
+vmsan remove vm-def456
+
+# Or force remove all
+for vm in $(vmsan list --json | jq -r '.[].id'); do
+  vmsan remove $vm --force
+done
+```
+
+See `src/errors/vm.ts:47-50` and `src/lib/vm-state.ts:55-73`.
+
+### Chroot Not Found
+
+**Error:**
+```
+ERR_VM_CHROOT_NOT_FOUND: Chroot directory not found for VM vm-abc123
+```
+
+**Why:** The jailer chroot directory was manually deleted or the VM state is corrupted.
+
+**Solution:**
+
+Recreate the VM:
+
+```bash
+vmsan remove vm-abc123
+vmsan create --runtime node22
+```
+
+See `src/errors/vm.ts:39-45`.
+
+### VM Start Failures
+
+**Error:**
+```
+Timeout waiting for API socket
+mknod inside the jail: File exists
+```
+
+**Why:** Stale device nodes or socket files from a previous run.
+
+**Solution:**
+
+vmsan automatically retries with cleanup (see `src/services/vm.ts:503-532`). If it still fails:
+
+```bash
+# Manually clean up
+sudo vmsan stop vm-abc123
+sudo rm -rf ~/.vmsan/jailer/vm-abc123/root/dev
+sudo rm ~/.vmsan/jailer/vm-abc123/root/firecracker.socket
+
+# Restart
+sudo vmsan start vm-abc123
+```
+
+### Image Pull Failures
+
+**Error:**
+```
+Failed to pull image: node:22-alpine
+```
+
+**Solution:**
+
+1. Verify internet connectivity
+2. Check Docker Hub rate limits
+3. Try a different image or use a local rootfs:
+   ```bash
+   vmsan create --rootfs /path/to/rootfs.ext4
+   ```
+
+## Runtime Issues
+
+### VM Not Found
+
+**Error:**
+```
+ERR_VM_NOT_FOUND: VM not found: vm-abc123
+```
+
+**Solution:**
+
+1. List available VMs:
+   ```bash
+   vmsan list
+   ```
+
+2. Verify the VM ID is correct
+
+3. Check if the state file exists:
+   ```bash
+   ls -la ~/.vmsan/vms/vm-abc123.json
+   ```
+
+See `src/errors/vm.ts:19-24`.
+
+### VM Not Running
+
+**Error:**
+```
+ERR_VM_NOT_RUNNING: VM vm-abc123 is not running (current status: stopped)
+```
+
+**Solution:**
+
+Start the VM first:
+```bash
+vmsan start vm-abc123
+```
+
+For `exec`, `connect`, `upload`, `download` commands, the VM must be running.
+
+See `src/errors/vm.ts:52-59`.
+
+### VM Not Stopped
+
+**Error:**
+```
+ERR_VM_NOT_STOPPED: VM vm-abc123 is not stopped (current status: running)
+```
+
+**Solution:**
+
+```bash
+# Stop first, then remove
+vmsan stop vm-abc123
+vmsan remove vm-abc123
+
+# Or force remove (stops automatically)
+vmsan remove vm-abc123 --force
+```
+
+See `src/errors/vm.ts:32-37`.
+
+### Agent Connection Timeout
+
+**Error:**
+```
+ERR_TIMEOUT_AGENT: Agent connection timeout after 30000ms
+```
+
+**Why:**
+- Agent not running inside VM
+- Network not configured correctly
+- VM still booting
+
+**Solution:**
+
+1. Verify agent token exists:
+   ```bash
+   vmsan list --json | jq '.[] | select(.id=="vm-abc123") | .agentToken'
+   ```
+
+2. Check VM network:
+   ```bash
+   # From host, ping guest IP
+   ping -c 3 172.16.0.2
+   ```
+
+3. Increase timeout:
+   ```typescript
+   import { waitForAgent, resolveVmState } from "vmsan";
+   
+   const state = vmsan.get("vm-abc123");
+   const ctx = resolveVmState(state);
+   await waitForAgent(ctx, 60000); // 60 seconds
+   ```
+
+### Socket Connection Timeout
+
+**Error:**
+```
+ERR_TIMEOUT_SOCKET: Socket connection timeout at /path/to/firecracker.socket
+```
+
+**Why:** Firecracker process didn't start or crashed.
+
+**Solution:**
+
+1. Check if Firecracker process is running:
+   ```bash
+   ps aux | grep firecracker
+   ```
+
+2. Check logs:
+   ```bash
+   sudo dmesg | grep firecracker
+   journalctl -xe | grep firecracker
+   ```
+
+3. Verify socket exists:
+   ```bash
+   ls -la ~/.vmsan/jailer/vm-abc123/root/run/firecracker.socket
+   ```
+
+## Network Issues
+
+### Default Interface Not Found
+
+**Error:**
+```
+ERR_NETWORK_DEFAULT_INTERFACE_NOT_FOUND: Could not find default network interface
+```
+
+**Solution:**
+
+1. Check routing table:
+   ```bash
+   ip route show default
+   ```
+
+2. Ensure you have a default gateway configured
+
+3. If on a system without networking, disable network namespace:
+   ```bash
+   vmsan create --disable-netns
+   ```
+
+### TAP Device Creation Failure
+
+**Error:**
+```
+Failed to create TAP device: vmsan0
+```
+
+**Solution:**
+
+1. Ensure TUN/TAP module is loaded:
+   ```bash
+   sudo modprobe tun
+   ```
+
+2. Verify `/dev/net/tun` exists:
+   ```bash
+   ls -la /dev/net/tun
+   ```
+
+3. Check permissions:
+   ```bash
+   # Should be crw-rw-rw-
+   sudo chmod 666 /dev/net/tun
+   ```
+
+### Network Policy Not Working
+
+**Issue:** VM can access blocked domains/IPs
+
+**Solution:**
+
+1. Verify iptables rules:
+   ```bash
+   sudo iptables -L -n -v | grep vmsan
+   ```
+
+2. Check if policy was applied:
+   ```bash
+   vmsan list --json | jq '.[] | .network.networkPolicy'
+   ```
+
+3. Update policy on running VM:
+   ```bash
+   vmsan network vm-abc123 \
+     --policy deny-all
+   ```
+
+## Performance Issues
+
+### Slow Boot Times
+
+**Issue:** VM takes >1 second to boot
+
+**Diagnosis:**
+
+1. Check disk I/O:
+   ```bash
+   iostat -x 1
+   ```
+
+2. Check CPU:
+   ```bash
+   top
+   ```
+
+**Solution:**
+
+1. Use faster storage (SSD/NVMe)
+2. Reduce memory size:
+   ```bash
+   vmsan create --memory 128  # Minimum
+   ```
+3. Disable seccomp (slight performance gain):
+   ```bash
+   vmsan create --disable-seccomp
+   ```
+
+### High Memory Usage
+
+**Issue:** VMs consuming more memory than allocated
+
+**Diagnosis:**
+
+Check actual memory usage:
+```bash
+ps aux | grep firecracker
+cat /proc/<pid>/status | grep VmRSS
+```
+
+**Solution:**
+
+vmsan adds +5 MiB overhead for the VMM (see `src/lib/jailer.ts` and `src/services/vm.ts:777`):
+
+```typescript
+memoryBytes: (memMib + CGROUP_VMM_OVERHEAD_MIB) * 1024 * 1024
+// CGROUP_VMM_OVERHEAD_MIB = 5
+```
+
+This is normal. To reduce total memory:
+```bash
+vmsan create --memory 128  # Will use ~133 MiB total
+```
+
+### Network Bandwidth Issues
+
+**Issue:** Network is slow or limited
+
+**Solution:**
+
+Set bandwidth limit:
+```bash
+vmsan create --bandwidth 1000  # 1 Gbps
+```
+
+Or remove limit:
+```bash
+vmsan create  # No bandwidth limit (default)
+```
+
+## Debugging
+
+### Enable Verbose Logging
+
+```bash
+vmsan --verbose create --runtime node22
+```
+
+This shows debug-level logs including:
+- Kernel/rootfs resolution
+- Network slot allocation
+- Jailer paths
+- Boot arguments
+- Firecracker PID
+
+### Check VM State
+
+```bash
+# Human-readable
+vmsan list
+
+# JSON for scripting
+vmsan list --json | jq
+
+# Inspect specific VM
+cat ~/.vmsan/vms/vm-abc123.json | jq
+```
+
+### Inspect Firecracker Logs
+
+Firecracker writes to stdout/stderr, which are captured by the jailer:
+
+```bash
+# Check jailer process
+ps aux | grep jailer
+
+# Check kernel logs
+sudo dmesg | tail -50
+
+# Check system logs
+journalctl -xe | grep firecracker
+```
+
+### Manual Socket Testing
+
+Test Firecracker API socket directly:
+
+```bash
+socket="/home/user/.vmsan/jailer/vm-abc123/root/run/firecracker.socket"
+curl --unix-socket "$socket" http://localhost/
+```
+
+### Agent Testing
+
+Test agent connectivity:
+
+```bash
+vmId="vm-abc123"
+state=$(cat ~/.vmsan/vms/$vmId.json)
+guestIp=$(echo $state | jq -r '.network.guestIp')
+token=$(echo $state | jq -r '.agentToken')
+
+curl -H "Authorization: Bearer $token" \
+  http://$guestIp:9119/health
+```
+
+### Cleanup Stale VMs
+
+If you have VMs stuck in error state or with orphaned processes:
+
+```bash
+# Kill all firecracker processes
+sudo pkill -9 firecracker
+
+# Remove all jailer chrootss
+sudo rm -rf ~/.vmsan/jailer/*
+
+# Clean network namespaces
+sudo ip netns list | grep vmsan | while read ns; do
+  sudo ip netns delete $ns
+done
+
+# Clean TAP devices
+sudo ip link show | grep vmsan | awk '{print $2}' | tr -d ':' | while read dev; do
+  sudo ip link delete $dev
+done
+
+# Remove all VM state
+rm ~/.vmsan/vms/*.json
+```
+
+## Getting Help
+
+### Error Codes Reference
+
+All vmsan errors include a typed error code. See `src/errors/codes.ts` for the full list:
+
+- `ERR_VALIDATION_*` - Invalid input or configuration
+- `ERR_VM_*` - VM lifecycle errors
+- `ERR_FIRECRACKER_*` - Firecracker API errors
+- `ERR_NETWORK_*` - Network setup errors
+- `ERR_TIMEOUT_*` - Operation timeouts
+- `ERR_SETUP_*` - Missing binaries or configuration
+
+### Common Error Messages
+
+| Error Code | Description | Fix |
+|------------|-------------|-----|
+| `ERR_VM_NOT_FOUND` | VM doesn't exist | Check VM ID with `vmsan list` |
+| `ERR_VM_NOT_RUNNING` | VM is stopped | Run `vmsan start <vm-id>` |
+| `ERR_VM_NOT_STOPPED` | VM is running | Run `vmsan stop <vm-id>` |
+| `ERR_VM_CHROOT_NOT_FOUND` | Chroot deleted | Recreate VM |
+| `ERR_VM_NO_AGENT_TOKEN` | Agent not installed | Build agent, recreate VM |
+| `ERR_SETUP_MISSING_BINARY` | Missing firecracker/jailer | Run install script |
+| `ERR_SETUP_NO_KERNEL` | No kernel found | Run install script |
+| `ERR_TIMEOUT_SOCKET` | Socket timeout | Check Firecracker process |
+| `ERR_TIMEOUT_AGENT` | Agent timeout | Verify network and agent |
+| `ERR_NETWORK_SLOTS_EXHAUSTED` | 255 VMs limit | Remove stopped VMs |
+
+### Filing Issues
+
+When reporting issues, include:
+
+1. **vmsan version:**
+   ```bash
+   npm list vmsan
+   ```
+
+2. **Firecracker version:**
+   ```bash
+   ~/.vmsan/bin/firecracker --version
+   ```
+
+3. **System info:**
+   ```bash
+   uname -a
+   cat /proc/cpuinfo | grep 'model name' | head -1
+   free -h
+   ```
+
+4. **Full error output:**
+   ```bash
+   vmsan --verbose create --runtime node22 2>&1 | tee error.log
+   ```
+
+5. **VM state (if applicable):**
+   ```bash
+   cat ~/.vmsan/vms/vm-abc123.json
+   ```
+
+## Next Steps
+
+- [Programmatic API](/advanced/programmatic-api)
+- [Configuration Options](/advanced/configuration)
+- [Architecture Overview](/concepts/architecture)

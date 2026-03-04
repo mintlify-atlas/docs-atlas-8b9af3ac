@@ -1,0 +1,312 @@
+---
+title: vmsan upload
+description: Upload local files to a running VM
+---
+
+The `upload` command transfers files from your local machine to a running VM.
+
+## Usage
+
+```bash
+vmsan upload <vm-id> <file-path> [file-path...] [--dest <destination>]
+```
+
+## Arguments
+
+<ParamField path="vm-id" type="string" required>
+  The ID of the running VM
+  
+  ```bash
+  vmsan upload vm-abc123 file.txt
+  ```
+</ParamField>
+
+<ParamField path="file-path" type="string" required>
+  One or more local file paths to upload (space-separated)
+  
+  ```bash
+  vmsan upload vm-abc123 script.sh config.yaml data.json
+  ```
+</ParamField>
+
+## Flags
+
+<ParamField path="--dest" type="string" default="/root">
+  Destination directory inside the VM
+  
+  Alias: `-d`
+  
+  ```bash
+  vmsan upload vm-abc123 app.js --dest /app
+  vmsan upload vm-abc123 config.yaml -d /etc/myapp
+  ```
+</ParamField>
+
+## Examples
+
+### Upload Single File
+
+```bash
+# Upload to default location (/root)
+vmsan upload vm-abc123 script.sh
+
+# Upload to specific directory
+vmsan upload vm-abc123 app.js --dest /app
+```
+
+### Upload Multiple Files
+
+```bash
+# Upload multiple files
+vmsan upload vm-abc123 file1.txt file2.txt file3.txt
+
+# Upload to custom destination
+vmsan upload vm-abc123 *.js --dest /app/src
+```
+
+### Upload Configuration
+
+```bash
+# Upload config files
+vmsan upload vm-abc123 nginx.conf --dest /etc/nginx
+vmsan upload vm-abc123 .env --dest /app
+```
+
+### Upload Scripts
+
+```bash
+# Upload and execute script
+vmsan upload vm-abc123 deploy.sh --dest /tmp
+vmsan exec vm-abc123 chmod +x /tmp/deploy.sh
+vmsan exec vm-abc123 /tmp/deploy.sh
+```
+
+## Output Example
+
+### Default Output
+
+```
+✓ Uploaded 3 file(s) to /app
+```
+
+### With Verbose Logging
+
+```bash
+vmsan --verbose upload vm-abc123 file1.txt file2.txt --dest /app
+# File sizes: file1.txt=1024b, file2.txt=2048b
+# Uploading 2 file(s) to /app...
+# ✓ Uploaded 2 file(s) to /app
+```
+
+### JSON Output
+
+```bash
+vmsan --json upload vm-abc123 script.sh --dest /tmp
+```
+
+```json
+{
+  "vmId": "vm-abc123def456",
+  "files": ["script.sh"],
+  "dest": "/tmp"
+}
+```
+
+## File Naming
+
+Files are uploaded with their basename (filename only):
+
+```bash
+# Upload /home/user/project/script.sh
+vmsan upload vm-abc123 /home/user/project/script.sh --dest /app
+
+# Result: /app/script.sh (not /app/home/user/project/script.sh)
+```
+
+## Error Handling
+
+### VM Not Running
+
+```bash
+vmsan upload vm-stopped file.txt
+# Error: VM not running: vm-stopped
+```
+
+### File Not Found
+
+```bash
+vmsan upload vm-abc123 nonexistent.txt
+# Error: ENOENT: no such file or directory, open 'nonexistent.txt'
+```
+
+### No Files Provided
+
+```bash
+vmsan upload vm-abc123
+# Error: No file paths provided.
+```
+
+### Agent Not Ready
+
+```bash
+vmsan upload vm-abc123 file.txt
+# Waiting for agent...
+# (waits until agent becomes available)
+```
+
+### Permission Denied
+
+If the destination directory doesn't exist or lacks permissions:
+
+```bash
+vmsan upload vm-abc123 file.txt --dest /root/protected
+# Error: Permission denied or directory not found
+```
+
+## Use Cases
+
+### Deploy Application Code
+
+```bash
+# Upload application files
+vmsan upload vm-abc123 app.js package.json --dest /app
+
+# Install dependencies
+vmsan exec --workdir /app vm-abc123 npm install
+
+# Start app
+vmsan exec --workdir /app vm-abc123 node app.js
+```
+
+### Upload Configuration
+
+```bash
+# Upload environment config
+vmsan upload vm-abc123 .env --dest /app
+
+# Upload service config
+vmsan upload vm-abc123 nginx.conf --dest /etc/nginx/sites-available
+```
+
+### Upload Scripts
+
+```bash
+# Upload setup script
+vmsan upload vm-abc123 setup.sh --dest /tmp
+
+# Make executable and run
+vmsan exec vm-abc123 chmod +x /tmp/setup.sh
+vmsan exec --sudo vm-abc123 /tmp/setup.sh
+```
+
+### Upload Data Files
+
+```bash
+# Upload dataset
+vmsan upload vm-abc123 data.csv --dest /data
+
+# Process data
+vmsan exec --workdir /data vm-abc123 python3 process.py data.csv
+```
+
+### Batch Upload
+
+```bash
+# Upload all JSON files
+vmsan upload vm-abc123 *.json --dest /app/config
+
+# Upload directory contents (requires globbing)
+vmsan upload vm-abc123 src/*.js --dest /app/src
+```
+
+## Workflow Patterns
+
+### Development Cycle
+
+```bash
+# 1. Create VM
+sudo vmsan create --from-image node:22 --runtime node22
+
+# 2. Upload code
+vmsan upload vm-abc123 app.js package.json --dest /app
+
+# 3. Install and run
+vmsan exec --workdir /app vm-abc123 npm install
+vmsan exec --workdir /app vm-abc123 node app.js
+```
+
+### Configuration Management
+
+```bash
+# Upload multiple configs
+vmsan upload vm-abc123 \
+  nginx.conf \
+  app.yaml \
+  .env \
+  --dest /app/config
+
+# Apply configuration
+vmsan exec vm-abc123 /app/apply-config.sh
+```
+
+### Data Processing Pipeline
+
+```bash
+# Upload input data
+vmsan upload vm-abc123 input.csv --dest /data
+
+# Upload processing script
+vmsan upload vm-abc123 process.py --dest /app
+
+# Run processing
+vmsan exec --workdir /app vm-abc123 python3 process.py /data/input.csv
+
+# Download results
+vmsan download vm-abc123 /data/output.csv --dest ./results/
+```
+
+## Performance Considerations
+
+### File Size
+
+Files are loaded into memory before upload. For very large files, consider:
+
+1. Splitting into smaller chunks
+2. Using alternative transfer methods (scp, rsync via SSH)
+3. Mounting shared volumes
+
+### Multiple Files
+
+Uploading multiple files in one command is more efficient:
+
+```bash
+# Efficient: Single command
+vmsan upload vm-abc123 file1.txt file2.txt file3.txt
+
+# Less efficient: Multiple commands
+vmsan upload vm-abc123 file1.txt
+vmsan upload vm-abc123 file2.txt
+vmsan upload vm-abc123 file3.txt
+```
+
+## Security
+
+### Authentication
+
+Upload uses the agent token from VM state for secure authentication.
+
+### Permissions
+
+Files are uploaded with default permissions. Set permissions after upload:
+
+```bash
+vmsan upload vm-abc123 script.sh --dest /app
+vmsan exec vm-abc123 chmod +x /app/script.sh
+vmsan exec vm-abc123 chown www-data:www-data /app/script.sh
+```
+
+## Related Commands
+
+- [`vmsan download`](/cli/download) - Download files from VM
+- [`vmsan exec`](/cli/exec) - Execute commands after upload
+- [`vmsan connect`](/cli/connect) - Manage files interactively

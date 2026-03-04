@@ -1,0 +1,299 @@
+---
+title: vmsan create
+description: Create and start a Firecracker microVM
+---
+
+The `create` command creates and starts a new Firecracker microVM with the specified configuration.
+
+<Note>
+This command requires root privileges. Run with: `sudo env "PATH=$PATH" vmsan create`
+</Note>
+
+## Usage
+
+```bash
+sudo vmsan create [flags]
+```
+
+## Resource Configuration
+
+<ParamField path="--vcpus" type="string" default="1">
+  Number of vCPUs
+  
+  ```bash
+  sudo vmsan create --vcpus 2 --from-image ubuntu:latest
+  ```
+</ParamField>
+
+<ParamField path="--memory" type="string" default="128">
+  Memory in MiB
+  
+  ```bash
+  sudo vmsan create --memory 512 --from-image alpine:latest
+  ```
+</ParamField>
+
+<ParamField path="--disk" type="string" default="10gb">
+  Root disk size in GB
+  
+  ```bash
+  sudo vmsan create --disk 20gb --from-image ubuntu:latest
+  ```
+</ParamField>
+
+## Image and Filesystem
+
+<ParamField path="--from-image" type="string">
+  Build rootfs from a Docker/OCI image (e.g., `ubuntu:latest`, `node:22`)
+  
+  ```bash
+  sudo vmsan create --from-image ubuntu:latest
+  sudo vmsan create --from-image node:22 --runtime node22
+  ```
+</ParamField>
+
+<ParamField path="--kernel" type="string">
+  Path to kernel image. Auto-detected from `kernels/` directory if not specified
+  
+  ```bash
+  sudo vmsan create --kernel /path/to/vmlinux --rootfs /path/to/rootfs.ext4
+  ```
+</ParamField>
+
+<ParamField path="--rootfs" type="string">
+  Path to rootfs image. Auto-detected from `rootfs/` directory if not specified
+  
+  ```bash
+  sudo vmsan create --rootfs /path/to/custom-rootfs.ext4
+  ```
+</ParamField>
+
+## Runtime and Project
+
+<ParamField path="--runtime" type="string" default="base">
+  Runtime label (e.g., `python3.13`, `node22`, `node22-demo`)
+  
+  The `node22-demo` runtime auto-selects the `node:22` image and serves a branded welcome page.
+  
+  ```bash
+  sudo vmsan create --runtime node22-demo --publish-port 3000
+  ```
+</ParamField>
+
+<ParamField path="--project" type="string" default="">
+  Project label for grouping VMs
+  
+  ```bash
+  sudo vmsan create --project web-app --from-image nginx:latest
+  ```
+</ParamField>
+
+## Network Configuration
+
+<ParamField path="--publish-port" type="string">
+  Ports to forward to the VM (comma-separated)
+  
+  ```bash
+  sudo vmsan create --from-image nginx:latest --publish-port 80,443
+  sudo vmsan create --runtime node22-demo --publish-port 3000
+  ```
+</ParamField>
+
+<ParamField path="--network-policy" type="string" default="allow-all">
+  Base network mode: `allow-all` (default), `deny-all`, or `custom`
+  
+  Auto-promoted to `custom` when domains or CIDRs are provided.
+  
+  ```bash
+  sudo vmsan create --network-policy deny-all --from-image alpine:latest
+  ```
+</ParamField>
+
+<ParamField path="--allowed-domain" type="string">
+  Domains/patterns to allow (comma-separated). Use `*` wildcard for subdomains.
+  
+  <Warning>
+  Domain filtering is DNS-based best effort. Direct-IP and DoH traffic may bypass allow-lists.
+  </Warning>
+  
+  ```bash
+  sudo vmsan create --allowed-domain "*.github.com,npmjs.org" --from-image node:22
+  ```
+</ParamField>
+
+<ParamField path="--allowed-cidr" type="string">
+  Address ranges to allow (comma-separated CIDR)
+  
+  ```bash
+  sudo vmsan create --allowed-cidr "10.0.0.0/8,192.168.0.0/16" --from-image ubuntu:latest
+  ```
+</ParamField>
+
+<ParamField path="--denied-cidr" type="string">
+  Address ranges to deny (comma-separated CIDR). Takes precedence over all allows.
+  
+  ```bash
+  sudo vmsan create --denied-cidr "192.168.1.0/24" --from-image alpine:latest
+  ```
+</ParamField>
+
+<ParamField path="--bandwidth" type="string">
+  Max bandwidth per VM (e.g., `50mbit`, `100mbit`). Default: unlimited.
+  
+  ```bash
+  sudo vmsan create --bandwidth 50mbit --from-image ubuntu:latest
+  ```
+</ParamField>
+
+## Isolation and Security
+
+<ParamField path="--no-seccomp" type="boolean" default="false">
+  Disable seccomp-bpf filter for the Firecracker process
+  
+  ```bash
+  sudo vmsan create --no-seccomp --from-image alpine:latest
+  ```
+</ParamField>
+
+<ParamField path="--no-pid-ns" type="boolean" default="false">
+  Disable PID namespace isolation for the jailer
+  
+  ```bash
+  sudo vmsan create --no-pid-ns --from-image ubuntu:latest
+  ```
+</ParamField>
+
+<ParamField path="--no-cgroup" type="boolean" default="false">
+  Disable cgroup resource limits for CPU and memory
+  
+  ```bash
+  sudo vmsan create --no-cgroup --from-image alpine:latest
+  ```
+</ParamField>
+
+<ParamField path="--no-netns" type="boolean" default="false">
+  Disable per-VM network namespace isolation
+  
+  ```bash
+  sudo vmsan create --no-netns --from-image ubuntu:latest
+  ```
+</ParamField>
+
+## Lifecycle Management
+
+<ParamField path="--timeout" type="string">
+  Auto-shutdown timeout (e.g., `1h`, `30m`, `2h30m`)
+  
+  ```bash
+  sudo vmsan create --timeout 1h --from-image alpine:latest
+  ```
+</ParamField>
+
+<ParamField path="--snapshot" type="string">
+  Snapshot ID to restore from
+  
+  ```bash
+  sudo vmsan create --snapshot snap-abc123
+  ```
+</ParamField>
+
+## Convenience Flags
+
+<ParamField path="--connect" type="boolean" default="false">
+  Automatically connect to the VM shell after creation
+  
+  ```bash
+  sudo vmsan create --connect --from-image ubuntu:latest
+  ```
+</ParamField>
+
+<ParamField path="--silent" type="boolean" default="false">
+  Suppress all output
+  
+  ```bash
+  sudo vmsan create --silent --from-image alpine:latest
+  ```
+</ParamField>
+
+## Examples
+
+### Basic VM Creation
+
+```bash
+# Create VM with Ubuntu image
+sudo vmsan create --from-image ubuntu:latest
+
+# Create VM with Node.js runtime
+sudo vmsan create --runtime node22 --from-image node:22
+```
+
+### Resource Configuration
+
+```bash
+# Create VM with custom resources
+sudo vmsan create \
+  --vcpus 4 \
+  --memory 2048 \
+  --disk 50gb \
+  --from-image ubuntu:latest
+```
+
+### Network Isolation
+
+```bash
+# Create VM with network restrictions
+sudo vmsan create \
+  --network-policy custom \
+  --allowed-domain "*.github.com,npmjs.org" \
+  --from-image node:22
+
+# Create completely isolated VM
+sudo vmsan create --network-policy deny-all --from-image alpine:latest
+```
+
+### Web Server with Port Forwarding
+
+```bash
+# Create nginx server
+sudo vmsan create \
+  --from-image nginx:latest \
+  --publish-port 80,443 \
+  --project web-servers
+
+# Create Node.js demo app
+sudo vmsan create \
+  --runtime node22-demo \
+  --publish-port 3000 \
+  --timeout 2h
+```
+
+### Auto-connect to Shell
+
+```bash
+# Create and immediately connect
+sudo vmsan create \
+  --from-image ubuntu:latest \
+  --connect
+```
+
+## Output Example
+
+```
+┌ VM created: vm-abc123def456
+│ Process ID: 12345
+│ vCPUs: 2
+│ Memory: 512 MiB
+│ Runtime: node22
+│ Disk Size: 20 GB
+│ Network Policy: custom
+│ Allowed Domains: *.github.com, npmjs.org
+│ Published Ports: 3000
+│ Kernel: /var/lib/vmsan/kernels/vmlinux-5.10
+│ Rootfs: /var/lib/vmsan/rootfs/node22-abc123.ext4
+│ State File: /var/lib/vmsan/vms/vm-abc123def456.json
+│ TAP Device: tap0
+│ Host IP: 172.20.0.1
+│ Guest IP: 172.20.0.2
+│ MAC Address: 06:00:AC:14:00:02
+└
+```

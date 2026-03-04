@@ -1,0 +1,387 @@
+---
+title: Jailer
+description: Secure chroot environment for Firecracker VMs
+---
+
+## Overview
+
+The `Jailer` class manages the creation and configuration of chroot environments for Firecracker VMs, providing filesystem isolation and resource limits via cgroups.
+
+## Constructor
+
+```typescript
+new Jailer(vmId: string, jailerBaseDir: string)
+```
+
+<ParamField path="vmId" type="string" required>
+  Unique VM identifier
+</ParamField>
+
+<ParamField path="jailerBaseDir" type="string" required>
+  Base directory for all jailed VMs
+</ParamField>
+
+**Example:**
+
+```typescript
+const jailer = new Jailer("vm-abc123", "/opt/vmsan/jailer");
+```
+
+## Properties
+
+<ResponseField name="paths" type="JailerPaths">
+  Computed paths for the jail environment
+</ResponseField>
+
+### JailerPaths
+
+<ResponseField name="chrootBase" type="string">
+  Base directory for all chroots
+</ResponseField>
+
+<ResponseField name="chrootDir" type="string">
+  VM-specific chroot directory
+</ResponseField>
+
+<ResponseField name="rootDir" type="string">
+  Root directory inside chroot
+</ResponseField>
+
+<ResponseField name="kernelDir" type="string">
+  Kernel directory inside chroot
+</ResponseField>
+
+<ResponseField name="kernelPath" type="string">
+  Path to kernel image
+</ResponseField>
+
+<ResponseField name="rootfsDir" type="string">
+  Rootfs directory inside chroot
+</ResponseField>
+
+<ResponseField name="rootfsPath" type="string">
+  Path to rootfs image
+</ResponseField>
+
+<ResponseField name="socketDir" type="string">
+  Socket directory inside chroot
+</ResponseField>
+
+<ResponseField name="socketPath" type="string">
+  Path to Firecracker API socket
+</ResponseField>
+
+<ResponseField name="snapshotDir" type="string">
+  Snapshot directory inside chroot
+</ResponseField>
+
+## Methods
+
+### prepare()
+
+Prepares the chroot environment with kernel, rootfs, and optional services.
+
+```typescript
+prepare(config: PrepareChrootConfig): JailerPaths
+```
+
+<ParamField path="config" type="PrepareChrootConfig" required>
+  Chroot preparation configuration
+</ParamField>
+
+#### PrepareChrootConfig
+
+<ParamField path="kernelSrc" type="string" required>
+  Source path to kernel image (will be hard-linked)
+</ParamField>
+
+<ParamField path="rootfsSrc" type="string" required>
+  Source path to rootfs image (will be copied)
+</ParamField>
+
+<ParamField path="diskSizeGb" type="number">
+  Target disk size in GB (expands rootfs if larger)
+</ParamField>
+
+<ParamField path="snapshot" type="object">
+  Snapshot restoration configuration
+</ParamField>
+
+<ParamField path="snapshot.snapshotFile" type="string">
+  Path to snapshot file
+</ParamField>
+
+<ParamField path="snapshot.memFile" type="string">
+  Path to memory file
+</ParamField>
+
+<ParamField path="welcomePage" type="object">
+  Welcome page service configuration (node22-demo runtime)
+</ParamField>
+
+<ParamField path="welcomePage.vmId" type="string">
+  VM identifier
+</ParamField>
+
+<ParamField path="welcomePage.ports" type="number[]">
+  Published ports
+</ParamField>
+
+<ParamField path="agent" type="object">
+  Agent service configuration
+</ParamField>
+
+<ParamField path="agent.binaryPath" type="string">
+  Path to vmsan-agent binary
+</ParamField>
+
+<ParamField path="agent.token" type="string">
+  Authentication token
+</ParamField>
+
+<ParamField path="agent.port" type="number">
+  Agent port number
+</ParamField>
+
+<ParamField path="agent.vmId" type="string">
+  VM identifier
+</ParamField>
+
+<ResponseField name="return" type="JailerPaths">
+  Paths to created jail directories
+</ResponseField>
+
+**Example:**
+
+```typescript
+const paths = jailer.prepare({
+  kernelSrc: "/opt/vmsan/kernels/vmlinux-5.10",
+  rootfsSrc: "/opt/vmsan/rootfs/ubuntu-22.04.ext4",
+  diskSizeGb: 20,
+  agent: {
+    binaryPath: "/opt/vmsan/bin/vmsan-agent",
+    token: "secret-token-123",
+    port: 3050,
+    vmId: "vm-abc123",
+  },
+});
+
+console.log(`Chroot created at: ${paths.chrootDir}`);
+console.log(`API socket: ${paths.socketPath}`);
+```
+
+### spawn()
+
+Spawns the Firecracker process via jailer with isolation and resource limits.
+
+```typescript
+spawn(config: SpawnJailerConfig): void
+```
+
+<ParamField path="config" type="SpawnJailerConfig" required>
+  Jailer spawn configuration
+</ParamField>
+
+#### SpawnJailerConfig
+
+<ParamField path="firecrackerBin" type="string" required>
+  Path to firecracker binary
+</ParamField>
+
+<ParamField path="jailerBin" type="string" required>
+  Path to jailer binary
+</ParamField>
+
+<ParamField path="chrootBase" type="string" required>
+  Base directory for chroot
+</ParamField>
+
+<ParamField path="uid" type="number">
+  User ID to run as (default: 0)
+</ParamField>
+
+<ParamField path="gid" type="number">
+  Group ID to run as (default: 0)
+</ParamField>
+
+<ParamField path="seccompFilter" type="string">
+  Path to seccomp BPF filter
+</ParamField>
+
+<ParamField path="newPidNs" type="boolean">
+  Create new PID namespace (default: true)
+</ParamField>
+
+<ParamField path="cgroup" type="CgroupConfig">
+  Cgroup resource limits
+</ParamField>
+
+<ParamField path="netns" type="string">
+  Network namespace name
+</ParamField>
+
+#### CgroupConfig
+
+<ParamField path="cpuQuotaUs" type="number" required>
+  CPU quota in microseconds per period
+</ParamField>
+
+<ParamField path="cpuPeriodUs" type="number" required>
+  CPU period in microseconds
+</ParamField>
+
+<ParamField path="memoryBytes" type="number" required>
+  Memory limit in bytes
+</ParamField>
+
+**Example:**
+
+```typescript
+jailer.spawn({
+  firecrackerBin: "/opt/vmsan/bin/firecracker",
+  jailerBin: "/opt/vmsan/bin/jailer",
+  chrootBase: paths.chrootBase,
+  seccompFilter: "/opt/vmsan/seccomp/filter.bpf",
+  newPidNs: true,
+  cgroup: {
+    cpuQuotaUs: 200000, // 2 vCPUs
+    cpuPeriodUs: 100000,
+    memoryBytes: (512 + 64) * 1024 * 1024, // 512 MiB + overhead
+  },
+  netns: "vmsan-vm-abc123",
+});
+```
+
+## Functions
+
+### detectCgroupVersion()
+
+Detects the cgroup version in use on the system.
+
+```typescript
+function detectCgroupVersion(): 1 | 2
+```
+
+<ResponseField name="return" type="1 | 2">
+  Cgroup version (1 or 2)
+</ResponseField>
+
+**Example:**
+
+```typescript
+import { detectCgroupVersion } from "vmsan";
+
+const version = detectCgroupVersion();
+console.log(`Using cgroup v${version}`);
+```
+
+## Constants
+
+### CGROUP_VMM_OVERHEAD_MIB
+
+Extra memory (in MiB) added to the cgroup limit beyond guest memory to cover Firecracker VMM process overhead.
+
+```typescript
+const CGROUP_VMM_OVERHEAD_MIB = 64;
+```
+
+**Example:**
+
+```typescript
+import { CGROUP_VMM_OVERHEAD_MIB } from "vmsan";
+
+const guestMemMib = 512;
+const cgroupLimit = (guestMemMib + CGROUP_VMM_OVERHEAD_MIB) * 1024 * 1024;
+```
+
+## Complete Example
+
+```typescript
+import { Jailer, detectCgroupVersion, CGROUP_VMM_OVERHEAD_MIB } from "vmsan";
+
+const vmId = "vm-production-123";
+const jailer = new Jailer(vmId, "/opt/vmsan/jailer");
+
+// Prepare chroot with all components
+const paths = jailer.prepare({
+  kernelSrc: "/opt/vmsan/kernels/vmlinux-5.10",
+  rootfsSrc: "/opt/vmsan/rootfs/ubuntu-22.04.ext4",
+  diskSizeGb: 50,
+  agent: {
+    binaryPath: "/opt/vmsan/bin/vmsan-agent",
+    token: process.env.AGENT_TOKEN!,
+    port: 3050,
+    vmId,
+  },
+});
+
+// Configure cgroup limits
+const vcpus = 4;
+const memMib = 2048;
+const cgroupConfig = {
+  cpuQuotaUs: vcpus * 100000,
+  cpuPeriodUs: 100000,
+  memoryBytes: (memMib + CGROUP_VMM_OVERHEAD_MIB) * 1024 * 1024,
+};
+
+console.log(`Cgroup version: ${detectCgroupVersion()}`);
+
+// Spawn Firecracker in jail
+jailer.spawn({
+  firecrackerBin: "/opt/vmsan/bin/firecracker",
+  jailerBin: "/opt/vmsan/bin/jailer",
+  chrootBase: paths.chrootBase,
+  seccompFilter: "/opt/vmsan/seccomp/filter.bpf",
+  newPidNs: true,
+  cgroup: cgroupConfig,
+  netns: `vmsan-${vmId}`,
+});
+
+console.log(`VM jailed at: ${paths.chrootDir}`);
+console.log(`API socket: ${paths.socketPath}`);
+```
+
+## Disk Expansion
+
+When `diskSizeGb` is specified and larger than the source rootfs:
+
+1. Rootfs is copied to the jail
+2. Truncated to the target size
+3. Filesystem checked with `e2fsck -fy`
+4. Expanded with `resize2fs`
+5. Reserved blocks set to 0 with `tune2fs -m 0`
+
+This allows per-VM disk customization without modifying the base image.
+
+## Service Injection
+
+The jailer can inject systemd services into the rootfs:
+
+### vmsan-agent
+
+When `agent` config is provided:
+- Binary copied to `/usr/local/bin/vmsan-agent`
+- Service file created at `/etc/systemd/system/vmsan-agent.service`
+- Environment file at `/etc/systemd/system/agent.env`
+- Auto-enabled for boot
+
+### vmsan-welcome (node22-demo runtime)
+
+When `welcomePage` config is provided:
+- HTML and Node.js server created in `/opt/vmsan/welcome/`
+- Service file created
+- Auto-enabled for boot
+
+## Security
+
+- Kernel is hard-linked (read-only, shared across VMs)
+- Rootfs is copied (writable, per-VM isolation)
+- Seccomp filtering restricts system calls
+- PID namespace isolation
+- Network namespace isolation
+- Cgroup resource limits
+
+## Related
+
+- [VMService](/api/vmservice) - VM lifecycle management
+- [NetworkManager](/api/network-manager) - Network configuration

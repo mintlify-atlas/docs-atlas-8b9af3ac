@@ -1,0 +1,726 @@
+---
+title: Network Architecture
+description: TAP devices, subnets, network policies, and DNS filtering
+---
+
+## Overview
+
+Each vmsan VM gets a dedicated network interface with its own subnet, MAC address, and optional network namespace. The host acts as a gateway, routing traffic to the internet via NAT.
+
+<img
+  src="/images/network-diagram.png"
+  alt="vmsan network topology showing TAP devices and iptables rules"
+/>
+
+## Network Stack
+
+### TAP Devices
+
+vmsan uses **TAP (Layer 2 virtual network device)** to connect VMs to the host network.
+
+**Device naming** (`src/lib/network.ts:96`):
+```typescript
+tapDevice: `fhvm${slot}`  // e.g., fhvm0, fhvm1, ..., fhvm254
+```
+
+**Creation** (`src/lib/network.ts:234`):
+```bash
+sudo ip tuntap add dev fhvm0 mode tap
+sudo ip addr add 172.16.0.1/30 dev fhvm0
+sudo ip link set fhvm0 up
+```
+
+**Properties**:
+- Each TAP device is a virtual Ethernet adapter on the host
+- The VM sees it as `eth0` via virtio-net
+- Traffic flows directly between host and guest at Layer 2
+
+### Subnet Allocation
+
+vmsan allocates `/30` subnets from `172.16.0.0/16`.
+
+**Subnet structure** (`src/lib/network.ts:97-99`):
+```typescript
+hostIp:    `172.16.${slot}.1`     // Host end of TAP device
+guestIp:   `172.16.${slot}.2`     // VM eth0 address
+subnetMask: "255.255.255.252"     // /30 CIDR
+```
+
+**Address space**:
+- Total slots: 0-254 (255 VMs max)
+- Usable IPs per VM: 2 (`.1` for host, `.2` for guest)
+- Network address: `172.16.${slot}.0`
+- Broadcast address: `172.16.${slot}.3`
+
+**Example: VM with slot 5**
+
+| Component | IP Address |
+|-----------|------------|
+| Network | 172.16.5.0/30 |
+| Host (TAP) | 172.16.5.1 |
+| Guest (eth0) | 172.16.5.2 |
+| Broadcast | 172.16.5.3 |
+
+### MAC Addresses
+
+vmsan generates unique MAC addresses for each VM (`src/lib/network.ts:100`):
+
+```typescript
+macAddress: `AA:FC:00:00:00:${(slot + 1).toString(16).padStart(2, '0').toUpperCase()}`
+```
+
+**Examples**:
+- Slot 0 → `AA:FC:00:00:00:01`
+- Slot 15 → `AA:FC:00:00:00:10`
+- Slot 254 → `AA:FC:00:00:00:FF`
+
+<Note>
+  The `AA:FC` prefix is in the **locally administered** range (bit 1 of the first octet is set), avoiding conflicts with physical NICs.
+</Note>
+
+### Boot Arguments
+
+The VM kernel receives network configuration via boot args (`src/lib/network.ts:111-113`):
+
+```typescript
+static bootArgs(slot: number): string {
+  const hostIp = `172.16.${slot}.1`;
+  return `console=ttyS0 reboot=k panic=1 pci=off ip=172.16.${slot}.2::${hostIp}:255.255.255.252::eth0:off:8.8.8.8`;
+}
+```
+
+**Format**: `ip=<client-ip>::<gateway>:<netmask>::<device>:off:<dns>`
+
+- `client-ip`: `172.16.${slot}.2` (guest IP)
+- `gateway`: `172.16.${slot}.1` (host IP)
+- `netmask`: `255.255.255.252` (/30)
+- `device`: `eth0`
+- `dns`: `8.8.8.8` (Google Public DNS)
+
+## Network Namespaces (Optional)
+
+When `--netns` is enabled, each VM gets a dedicated network namespace with isolated routing and iptables.
+
+### Architecture
+
+**Without namespaces** (default):
+```
+[Host]
+  |- fhvm0 (TAP) → [VM 0]
+  |- fhvm1 (TAP) → [VM 1]
+  |- eth0 (default route)
+  └─ iptables (shared)
+```
+
+**With namespaces**:
+```
+[Host]
+  |- veth-h-0 ←→ [netns-vm-0]
+  |               |- veth-g-0 (10.200.0.1/30)
+  |               |- fhvm0 (TAP) → [VM 0]
+  |               └─ iptables (isolated)
+  |
+  |- veth-h-1 ←→ [netns-vm-1]
+  |               |- veth-g-1 (10.200.1.1/30)
+  |               |- fhvm1 (TAP) → [VM 1]
+  |               └─ iptables (isolated)
+  └─ eth0 (default route)
+```
+
+### Setup Process
+
+**1. Create namespace** (`src/lib/network.ts:172`):
+```bash
+sudo ip netns add netns-vm-0
+```
+
+**2. Create veth pair** (`src/lib/network.ts:175`):
+```bash
+sudo ip link add veth-h-0 type veth peer name veth-g-0
+sudo ip link set veth-g-0 netns netns-vm-0
+```
+
+**3. Configure host end** (`src/lib/network.ts:181-182`):
+```bash
+sudo ip addr add 10.200.0.1/30 dev veth-h-0
+sudo ip link set veth-h-0 up
+```
+
+**4. Configure namespace end** (`src/lib/network.ts:185-187`):
+```bash
+sudo ip netns exec netns-vm-0 ip addr add 10.200.0.2/30 dev veth-g-0
+sudo ip netns exec netns-vm-0 ip link set veth-g-0 up
+sudo ip netns exec netns-vm-0 ip link set lo up
+```
+
+**5. Add default route inside namespace** (`src/lib/network.ts:190`):
+```bash
+sudo ip netns exec netns-vm-0 ip route add default via 10.200.0.1
+```
+
+**6. Route VM subnet via namespace veth** (`src/lib/network.ts:196`):
+```bash
+sudo ip route add 172.16.0.0/30 via 10.200.0.2
+```
+
+**7. Create TAP device inside namespace** (`src/lib/network.ts:240-242`):
+```bash
+sudo ip netns exec netns-vm-0 ip tuntap add dev fhvm0 mode tap
+sudo ip netns exec netns-vm-0 ip addr add 172.16.0.1/30 dev fhvm0
+sudo ip netns exec netns-vm-0 ip link set fhvm0 up
+```
+
+### Benefits
+
+<Check>**Isolated iptables**: Each VM's network policy rules don't conflict with others</Check>
+<Check>**Isolated routing**: Each namespace has its own routing table</Check>
+<Check>**Stronger isolation**: Network namespace prevents cross-VM attacks via shared iptables state</Check>
+
+### Overhead
+
+- **Performance**: ~5-10% latency increase (extra veth hop)
+- **Complexity**: More moving parts (veth pairs, namespace routing)
+- **Debugging**: Requires `ip netns exec` to inspect namespace state
+
+<Tip>
+  Use namespaces for high-security or multi-tenant environments. For development, the default shared iptables mode is simpler.
+</Tip>
+
+## NAT and Forwarding
+
+vmsan uses iptables to route VM traffic to the internet.
+
+### IP Forwarding
+
+Enable packet forwarding on the host (`src/lib/network.ts:237`):
+
+```bash
+sudo sysctl -w net.ipv4.ip_forward=1
+```
+
+**Persist across reboots**:
+```bash
+echo "net.ipv4.ip_forward=1" | sudo tee -a /etc/sysctl.conf
+sudo sysctl -p
+```
+
+### MASQUERADE (Source NAT)
+
+Translate VM source IPs to the host's external IP (`src/lib/network.ts:261-273`):
+
+```bash
+sudo iptables -t nat -A POSTROUTING \
+  -s 172.16.0.2/30 \
+  -o eth0 \
+  -j MASQUERADE
+```
+
+**Effect**:
+- Outbound packets from `172.16.0.2` appear to originate from the host's IP
+- Return packets are translated back to `172.16.0.2`
+
+### FORWARD Rules
+
+Allow packets between the TAP device and default interface (`src/lib/network.ts:277-307`):
+
+```bash
+# Outbound (VM → Internet)
+sudo iptables -A FORWARD -i veth-h-0 -o eth0 -s 172.16.0.2/30 -j ACCEPT
+
+# Inbound (Internet → VM, established connections only)
+sudo iptables -A FORWARD -i eth0 -o veth-h-0 -d 172.16.0.2/30 \
+  -m state --state RELATED,ESTABLISHED -j ACCEPT
+```
+
+### Port Forwarding (DNAT)
+
+Publish VM ports to the host (`src/lib/network.ts:588-620`):
+
+```bash
+# DNAT: Host port 8080 → VM 172.16.0.2:8080
+sudo iptables -t nat -A PREROUTING \
+  -i eth0 -p tcp --dport 8080 \
+  -j DNAT --to-destination 172.16.0.2:8080
+
+# Allow forwarded traffic
+sudo iptables -A FORWARD -p tcp -d 172.16.0.2 --dport 8080 -j ACCEPT
+```
+
+<Warning>
+  Port forwarding rules are applied on the **host** namespace, even when `--netns` is enabled. DNAT happens before routing.
+</Warning>
+
+## Network Policies
+
+vmsan supports three policy modes:
+
+### 1. `allow-all` (Default)
+
+Unrestricted outbound access with DNS filtering.
+
+**Allowed**:
+- All outbound TCP/UDP/ICMP traffic
+- DNS queries to `8.8.8.8` and `8.8.4.4` (Google Public DNS)
+
+**Blocked**:
+- DNS queries to other resolvers (port 53 UDP/TCP)
+- DNS-over-TLS (port 853)
+- DNS-over-HTTPS to known DoH resolvers (port 443 to Cloudflare, Google, Quad9, etc.)
+- Cross-VM traffic (`172.16.0.0/16`)
+
+**Implementation** (`src/lib/network.ts:449-570`):
+
+```bash
+# Allow DNS to configured resolvers
+for dnsIp in 8.8.8.8 8.8.4.4; do
+  iptables -A FORWARD -i fhvm0 -d $dnsIp -p udp --dport 53 -j ACCEPT
+  iptables -A FORWARD -i fhvm0 -d $dnsIp -p tcp --dport 53 -j ACCEPT
+done
+
+# Block external DNS
+iptables -A FORWARD -i fhvm0 -p udp --dport 53 -j DROP
+iptables -A FORWARD -i fhvm0 -p tcp --dport 53 -j DROP
+iptables -A FORWARD -i fhvm0 -p udp --dport 853 -j DROP
+iptables -A FORWARD -i fhvm0 -p tcp --dport 853 -j DROP
+
+# Block DoH to well-known resolvers
+for ip in 8.8.8.8 1.1.1.1 9.9.9.9 208.67.222.222; do
+  iptables -A FORWARD -i fhvm0 -d $ip -p tcp --dport 443 -j DROP
+  iptables -A FORWARD -i fhvm0 -d $ip -p udp --dport 443 -j DROP
+done
+
+# Block cross-VM traffic
+iptables -A FORWARD -i fhvm0 -d 172.16.0.0/16 -j DROP
+
+# Allow everything else
+iptables -A FORWARD -i fhvm0 -j ACCEPT
+```
+
+### 2. `deny-all`
+
+No outbound access. VM can only communicate with the host.
+
+**Implementation** (`src/lib/network.ts:252-255`):
+
+```bash
+iptables -I FORWARD -i fhvm0 -j DROP
+iptables -I FORWARD -o fhvm0 -j DROP
+```
+
+<Note>
+  The `-I` flag **inserts** rules at the top of the chain, overriding later ACCEPT rules.
+</Note>
+
+**Use cases**:
+- Air-gapped computation
+- Offline data processing
+- Testing without network access
+
+### 3. `custom`
+
+Fine-grained control with allowed/denied CIDRs and domains.
+
+**Configuration**:
+```bash
+vmsan create \
+  --network-policy custom \
+  --allowed-cidrs 52.85.0.0/16,54.240.0.0/18 \
+  --denied-cidrs 10.0.0.0/8 \
+  --allowed-domains api.example.com
+```
+
+**Rule priority** (`src/lib/network.ts:310-447`):
+
+<Steps>
+  <Step title="1. Deny blocked CIDRs">
+    ```bash
+    iptables -A FORWARD -i fhvm0 -d 10.0.0.0/8 -j DROP
+    ```
+  </Step>
+  
+  <Step title="2. Allow DNS to configured resolvers">
+    ```bash
+    iptables -A FORWARD -i fhvm0 -d 8.8.8.8 -p udp --dport 53 -j ACCEPT
+    ```
+  </Step>
+  
+  <Step title="3. Block external DNS">
+    ```bash
+    iptables -A FORWARD -i fhvm0 -p udp --dport 53 -j DROP
+    ```
+  </Step>
+  
+  <Step title="4. Block DoH/DoQ to known resolvers">
+    ```bash
+    iptables -A FORWARD -i fhvm0 -d 1.1.1.1 -p tcp --dport 443 -j DROP
+    ```
+  </Step>
+  
+  <Step title="5. Block cross-VM traffic">
+    ```bash
+    iptables -A FORWARD -i fhvm0 -d 172.16.0.0/16 -j DROP
+    ```
+  </Step>
+  
+  <Step title="6. Allow specified CIDRs">
+    ```bash
+    iptables -A FORWARD -i fhvm0 -d 52.85.0.0/16 -j ACCEPT
+    ```
+  </Step>
+  
+  <Step title="7. Allow all remaining traffic">
+    ```bash
+    iptables -A FORWARD -i fhvm0 -j ACCEPT
+    ```
+  </Step>
+</Steps>
+
+### Domain Resolution
+
+The `--allowed-domains` flag requires DNS resolution on the **host** before applying rules:
+
+```typescript
+// Resolve api.example.com → 93.184.216.34
+const ips = await dns.resolve4("api.example.com");
+
+// Add to allowed CIDRs
+for (const ip of ips) {
+  allowedCidrs.push(`${ip}/32`);
+}
+```
+
+<Warning>
+  Domains with dynamic IPs (e.g., CDNs) may break if DNS records change. Use `--allowed-cidrs` for CIDR-based services like AWS.
+</Warning>
+
+### Updating Policies
+
+Network policies can be updated on running VMs:
+
+```bash
+vmsan network <vm-id> \
+  --network-policy custom \
+  --allowed-cidrs 10.0.0.0/8
+```
+
+**Process** (`src/lib/network.ts:948-975`):
+
+<Steps>
+  <Step title="Save old config">
+    Backup current policy in case rollback is needed.
+  </Step>
+  
+  <Step title="Teardown old rules">
+    Remove all iptables rules for the VM.
+  </Step>
+  
+  <Step title="Apply new rules">
+    Insert new iptables rules with updated policy.
+  </Step>
+  
+  <Step title="Rollback on error">
+    If new rules fail, restore old rules (best-effort).
+  </Step>
+</Steps>
+
+## DNS Resolution
+
+vmsan configures DNS inside VMs via `/etc/resolv.conf`.
+
+### Dynamic Configuration
+
+The rootfs symlinks `/etc/resolv.conf` to `/proc/net/pnp` (`src/lib/jailer.ts:154-157`):
+
+```bash
+sudo rm -f /etc/resolv.conf
+sudo ln -s /proc/net/pnp /etc/resolv.conf
+```
+
+**Why `/proc/net/pnp`?**
+
+This kernel-provided file is auto-generated from boot args:
+
+```
+ip=172.16.0.2::172.16.0.1:255.255.255.252::eth0:off:8.8.8.8
+                                                   ^^^^^^^^
+```
+
+Results in:
+```
+# cat /proc/net/pnp
+nameserver 8.8.8.8
+```
+
+### DNS Filtering
+
+vmsan blocks DNS queries to prevent DNS exfiltration and enforce centralized resolution.
+
+**Blocked ports** (`src/lib/network.ts:22-37`):
+- **53/UDP, 53/TCP**: Standard DNS
+- **853/UDP, 853/TCP**: DNS-over-TLS (DoT)
+- **443/TCP, 443/UDP** (to known DoH IPs): DNS-over-HTTPS (DoH)
+
+**Allowed resolvers**:
+```typescript
+const DNS_RESOLVERS = ["8.8.8.8", "8.8.4.4"];  // Google Public DNS
+```
+
+**DoH resolver blocklist** (`src/lib/network.ts:25-37`):
+```typescript
+const DOH_RESOLVER_IPS = [
+  "8.8.8.8", "8.8.4.4",           // Google
+  "1.1.1.1", "1.0.0.1",           // Cloudflare
+  "9.9.9.9", "149.112.112.112",   // Quad9
+  "208.67.222.222", "208.67.220.220",  // OpenDNS
+  "185.228.168.168", "185.228.169.168", // CleanBrowsing
+];
+```
+
+<Tip>
+  To use custom DNS resolvers, modify `DNS_RESOLVERS` in `src/lib/network.ts` and rebuild vmsan.
+</Tip>
+
+## Bandwidth Limits
+
+vmsan can throttle VM network bandwidth using Linux Traffic Control (tc).
+
+### Configuration
+
+```bash
+vmsan create --bandwidth 10  # 10 Mbit/s
+```
+
+**Implementation** (`src/lib/network.ts:623-643`):
+
+```bash
+sudo tc qdisc add dev fhvm0 root tbf \
+  rate 10mbit \
+  burst 32kb \
+  latency 400ms
+```
+
+**Parameters**:
+- `rate`: Maximum bandwidth (e.g., `10mbit`)
+- `burst`: Token bucket size (min 32 KB)
+- `latency`: Maximum delay for queued packets (400ms)
+
+### Token Bucket Filter (TBF)
+
+TBF allows bursts up to `burst` bytes, then enforces `rate` over time.
+
+**Burst calculation** (`src/lib/network.ts:627`):
+```typescript
+const burstKb = Math.max(32, Math.floor(rateKbit / 8));
+```
+
+For 10 Mbit/s:
+- `rateKbit` = 10,000
+- `burstKb` = max(32, 10,000 / 8) = 1,250 KB
+
+### Limitations
+
+<Warning>
+  Bandwidth limits apply to **egress traffic only** (VM → host). Ingress is controlled by TCP flow control.
+</Warning>
+
+<Note>
+  tc qdiscs are cleared when the TAP device is deleted. Limits do not persist across VM reboots.
+</Note>
+
+## Cross-VM Isolation
+
+vmsan prevents VMs from directly communicating with each other.
+
+**Isolation rule** (`src/lib/network.ts:439`):
+
+```bash
+iptables -A FORWARD -i fhvm0 -d 172.16.0.0/16 -j DROP
+```
+
+**Effect**:
+- VM 0 (`172.16.0.2`) cannot reach VM 1 (`172.16.1.2`)
+- All VMs share the `172.16.0.0/16` block, but traffic is dropped by iptables
+
+**Exception**: VMs can reach each other via **external IPs** if both publish ports and route through the host's external interface.
+
+<Tip>
+  For VM-to-VM communication, use the host as a relay or set up a separate bridge network.
+</Tip>
+
+## Troubleshooting
+
+### VM has no internet access
+
+<Steps>
+  <Step title="Check IP forwarding">
+    ```bash
+    sysctl net.ipv4.ip_forward
+    # Should output: net.ipv4.ip_forward = 1
+    ```
+  </Step>
+  
+  <Step title="Verify NAT rule">
+    ```bash
+    sudo iptables -t nat -L POSTROUTING -v
+    # Should show MASQUERADE rule for 172.16.x.2/30
+    ```
+  </Step>
+  
+  <Step title="Test DNS inside VM">
+    ```bash
+    vmsan connect <vm-id>
+    $ cat /etc/resolv.conf
+    nameserver 8.8.8.8
+    $ nslookup google.com
+    ```
+  </Step>
+  
+  <Step title="Check default route inside VM">
+    ```bash
+    $ ip route
+    default via 172.16.0.1 dev eth0
+    ```
+  </Step>
+</Steps>
+
+### Published ports not accessible
+
+<Steps>
+  <Step title="Verify DNAT rule">
+    ```bash
+    sudo iptables -t nat -L PREROUTING -v
+    # Should show DNAT for port 8080 → 172.16.x.2:8080
+    ```
+  </Step>
+  
+  <Step title="Check service is listening inside VM">
+    ```bash
+    vmsan exec <vm-id> ss -tlnp | grep 8080
+    ```
+  </Step>
+  
+  <Step title="Test from host">
+    ```bash
+    curl http://172.16.0.2:8080  # Direct VM IP
+    curl http://localhost:8080   # Published port
+    ```
+  </Step>
+</Steps>
+
+### Namespace-related errors
+
+<AccordionGroup>
+  <Accordion title="Error: cannot create netns">
+    **Cause**: Kernel doesn't support network namespaces (requires 3.8+).
+    
+    **Solution**: Disable namespaces:
+    ```bash
+    vmsan create --no-netns
+    ```
+  </Accordion>
+  
+  <Accordion title="Error: veth device already exists">
+    **Cause**: Leaked veth pair from crashed VM.
+    
+    **Solution**: Clean up manually:
+    ```bash
+    sudo ip link delete veth-h-0
+    sudo ip netns delete netns-vm-0
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### DNS not working
+
+<Steps>
+  <Step title="Check /proc/net/pnp inside VM">
+    ```bash
+    vmsan exec <vm-id> cat /proc/net/pnp
+    # Should output: nameserver 8.8.8.8
+    ```
+  </Step>
+  
+  <Step title="Verify DNS ACCEPT rule">
+    ```bash
+    sudo iptables -L FORWARD -v | grep 8.8.8.8
+    ```
+  </Step>
+  
+  <Step title="Test UDP DNS manually">
+    ```bash
+    vmsan exec <vm-id> dig @8.8.8.8 google.com
+    ```
+  </Step>
+</Steps>
+
+## Performance Tuning
+
+### Disable namespaces
+
+For maximum performance, use shared iptables mode:
+
+```bash
+vmsan create --no-netns
+```
+
+**Latency improvement**: ~5-10% (eliminates veth hop)
+
+### Increase MTU
+
+Default MTU is 1500. For local traffic, increase to 9000 (jumbo frames):
+
+```bash
+sudo ip link set fhvm0 mtu 9000
+```
+
+<Warning>
+  MTU changes require VM reboot and matching guest MTU configuration.
+</Warning>
+
+### Use virtio offloading
+
+Firecracker enables virtio-net offloading by default:
+- TSO (TCP Segmentation Offload)
+- UFO (UDP Fragmentation Offload)
+- Checksum offload
+
+No configuration needed.
+
+## Network Architecture Summary
+
+<CardGroup cols={2}>
+  <Card title="Isolation" icon="lock">
+    - Per-VM TAP devices and /30 subnets
+    - Cross-VM traffic blocked via iptables
+    - Optional network namespaces for stronger isolation
+  </Card>
+  
+  <Card title="Connectivity" icon="globe">
+    - NAT via MASQUERADE for outbound traffic
+    - DNAT for published ports
+    - DNS limited to 8.8.8.8 and 8.8.4.4
+  </Card>
+  
+  <Card title="Policies" icon="shield">
+    - `allow-all`: Unrestricted with DNS filtering
+    - `deny-all`: No internet access
+    - `custom`: CIDR and domain-based allow/deny lists
+  </Card>
+  
+  <Card title="Limits" icon="gauge">
+    - Bandwidth throttling via tc TBF
+    - 255 VMs per host (network slot limit)
+    - DoH/DoT blocked to prevent DNS bypass
+  </Card>
+</CardGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Security Model" icon="shield" href="/concepts/security">
+    Learn about jailer, seccomp, and cgroups
+  </Card>
+  <Card title="Create Command" icon="terminal" href="/api-reference/cli/create">
+    Explore network-related CLI flags
+  </Card>
+</CardGroup>

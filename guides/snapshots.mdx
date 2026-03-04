@@ -1,0 +1,371 @@
+---
+title: VM Snapshots and Restore
+description: Save and restore VM state with snapshots
+---
+
+vmsan supports creating snapshots to save the complete state of a VM and restore it later.
+
+## What Are Snapshots?
+
+A snapshot captures:
+
+- **VM memory**: The complete RAM state of the running VM
+- **Disk state**: The root filesystem at the time of snapshot
+- **Configuration**: vCPU count, memory size, network settings
+- **Running processes**: All executing programs and their state
+
+Snapshots enable:
+
+- Fast VM cloning
+- State preservation across host reboots
+- Rollback to a known-good state
+- Pre-configured environments for testing
+
+## Creating a Snapshot
+
+<Note>
+  The snapshot creation API is managed by Firecracker. vmsan currently supports **restoring** from existing snapshots but does not yet expose a CLI command to create new snapshots.
+</Note>
+
+Snapshots are stored in:
+
+```
+~/.vmsan/snapshots/<snapshot-id>/
+  snapshot_file  # VM state (CPU, devices, metadata)
+  mem_file       # Memory contents
+```
+
+## Restoring from a Snapshot
+
+Create a VM from an existing snapshot using `--snapshot`:
+
+```bash
+vmsan create --snapshot <snapshot-id>
+```
+
+### Example
+
+```bash
+vmsan create --snapshot my-snapshot-1 --memory 512 --vcpus 2
+```
+
+This boots a VM with the exact state captured in `my-snapshot-1`.
+
+### What Gets Restored
+
+- All running processes resume from where they were paused
+- Open files and network connections are restored
+- Memory contents (variables, buffers) are intact
+- Filesystem state matches the snapshot
+
+### Requirements
+
+The snapshot must exist in `~/.vmsan/snapshots/`:
+
+```bash
+ls ~/.vmsan/snapshots/my-snapshot-1/
+# snapshot_file
+# mem_file
+```
+
+If the snapshot is missing or incomplete:
+
+```bash
+✖ Snapshot not found: my-snapshot-1
+```
+
+## Snapshot Workflow
+
+<Steps>
+  <Step title="Prepare the VM">
+    Create and configure a VM with your desired state:
+    ```bash
+    vmsan create --runtime node22 --memory 512
+    vmsan upload <vm-id> ./app.js --dest /app/
+    vmsan exec <vm-id> bash -c "cd /app && npm install"
+    ```
+  </Step>
+
+  <Step title="Create the snapshot">
+    Use Firecracker's snapshot API (currently manual):
+    ```bash
+    # Pause the VM
+    curl -X PATCH http://unix:/path/to/socket/actions \
+      -d '{"action_type": "Pause"}'
+    
+    # Create snapshot
+    curl -X PUT http://unix:/path/to/socket/snapshot/create \
+      -d '{
+        "snapshot_path": "/path/to/snapshot_file",
+        "mem_file_path": "/path/to/mem_file"
+      }'
+    ```
+  </Step>
+
+  <Step title="Store the snapshot">
+    Move snapshot files to `~/.vmsan/snapshots/`:
+    ```bash
+    mkdir -p ~/.vmsan/snapshots/my-app-v1/
+    mv /tmp/snapshot_file ~/.vmsan/snapshots/my-app-v1/
+    mv /tmp/mem_file ~/.vmsan/snapshots/my-app-v1/
+    ```
+  </Step>
+
+  <Step title="Restore from snapshot">
+    Create new VMs from the snapshot:
+    ```bash
+    vmsan create --snapshot my-app-v1
+    ```
+  </Step>
+</Steps>
+
+## Use Cases
+
+### Pre-configured Development Environment
+
+Snapshot a VM with all tools installed:
+
+```bash
+# Create and configure
+vmsan create --runtime base --memory 512
+vmsan exec <vm-id> --sudo bash -c '
+  apt-get update
+  apt-get install -y git curl build-essential
+  curl -fsSL https://get.docker.com | sh
+'
+
+# Create snapshot (manual)
+# ...
+
+# Restore as many times as needed
+vmsan create --snapshot dev-env-1
+vmsan create --snapshot dev-env-1
+```
+
+### Testing and CI/CD
+
+Snapshot a clean state and restore between test runs:
+
+```bash
+# Snapshot: clean VM with app installed
+vmsan create --snapshot test-base
+
+# Run tests
+vmsan exec <vm-id> npm test
+
+# Destroy and restore for next run
+vmsan remove --force <vm-id>
+vmsan create --snapshot test-base
+```
+
+### Debugging
+
+Snapshot a VM at a specific point to reproduce bugs:
+
+```bash
+# Snapshot right before the bug occurs
+# ...
+
+# Restore and debug
+vmsan create --snapshot bug-repro-1
+vmsan connect <vm-id>
+# Reproduce the bug
+```
+
+### Multi-tenant Environments
+
+Clone VMs from a snapshot for each user:
+
+```bash
+# Snapshot: base app environment
+vmsan create --snapshot base-app
+
+# Create per-user VMs
+vmsan create --snapshot base-app --project user-alice
+vmsan create --snapshot base-app --project user-bob
+```
+
+## Snapshot Metadata
+
+When you restore from a snapshot, the snapshot ID is stored in the VM state:
+
+```bash
+vmsan list
+```
+
+```
+ID        STATUS   RUNTIME  SNAPSHOT
+abc12345  running  node22   my-snapshot-1
+```
+
+JSON output:
+
+```bash
+vmsan list --json
+```
+
+```json
+{
+  "vms": [
+    {
+      "id": "abc12345",
+      "runtime": "node22",
+      "snapshot": "my-snapshot-1"
+    }
+  ]
+}
+```
+
+## Snapshot Size
+
+Snapshot size depends on:
+
+- **Memory allocation**: A 512 MiB VM produces a ~512 MiB `mem_file`
+- **Disk usage**: The `snapshot_file` is typically small (< 1 MiB)
+
+Example sizes:
+
+| VM Memory | Snapshot Size |
+|-----------|---------------|
+| 128 MiB   | ~130 MiB      |
+| 512 MiB   | ~515 MiB      |
+| 2 GiB     | ~2 GiB        |
+
+<Warning>
+  Ensure sufficient disk space in `~/.vmsan/snapshots/` before creating snapshots.
+</Warning>
+
+## Incremental Snapshots
+
+Firecracker supports **diff snapshots** that only store changed memory pages since the last snapshot.
+
+<Note>
+  vmsan does not yet expose diff snapshots through the CLI. Full snapshots are currently supported.
+</Note>
+
+## Combining Snapshots with Other Flags
+
+You can override certain settings when restoring:
+
+```bash
+vmsan create --snapshot my-snapshot --memory 1024 --vcpus 4
+```
+
+This restores the snapshot but allocates 1024 MiB memory and 4 vCPUs instead of the original configuration.
+
+<Warning>
+  Changing memory or vCPU count may cause the snapshot to fail if the VM state is incompatible.
+</Warning>
+
+## Snapshot Compatibility
+
+Snapshots are tied to:
+
+- **Firecracker version**: Snapshots may not work across major Firecracker versions
+- **Kernel version**: The kernel must match the snapshot
+- **Architecture**: x86_64 snapshots cannot be restored on aarch64 (and vice versa)
+
+<Warning>
+  Always test snapshot restore after upgrading vmsan or Firecracker.
+</Warning>
+
+## Troubleshooting
+
+### Snapshot Not Found
+
+If the snapshot doesn't exist:
+
+```bash
+✖ Snapshot not found: my-snapshot
+```
+
+Check the snapshots directory:
+
+```bash
+ls ~/.vmsan/snapshots/
+```
+
+Ensure both `snapshot_file` and `mem_file` are present:
+
+```bash
+ls ~/.vmsan/snapshots/my-snapshot/
+# snapshot_file
+# mem_file
+```
+
+### Snapshot Restore Fails
+
+If the VM fails to boot from snapshot:
+
+1. **Check Firecracker version**: Ensure the snapshot was created with a compatible version
+2. **Verify kernel**: The kernel must match the snapshot
+3. **Check logs**: Look for errors in `/var/log/syslog` or Firecracker logs
+
+### Snapshot Load Timeout
+
+Large snapshots may take time to load:
+
+```bash
+vmsan create --snapshot large-vm --timeout 5m
+```
+
+Increase the timeout if needed.
+
+### Incompatible Configuration
+
+If you change memory or vCPUs:
+
+```bash
+✖ Snapshot restore failed: incompatible configuration
+```
+
+Try restoring with the original settings:
+
+```bash
+vmsan create --snapshot my-snapshot
+```
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Name snapshots descriptively" icon="tag">
+    Use clear, versioned names:
+    ```bash
+    vmsan create --snapshot app-v1.2.3
+    vmsan create --snapshot dev-env-2024-01
+    ```
+  </Card>
+
+  <Card title="Test snapshot restore" icon="vial">
+    Verify snapshots work before relying on them:
+    ```bash
+    vmsan create --snapshot test-1
+    vmsan exec <vm-id> echo "Snapshot works!"
+    ```
+  </Card>
+
+  <Card title="Clean up old snapshots" icon="trash">
+    Remove unused snapshots to save disk space:
+    ```bash
+    rm -rf ~/.vmsan/snapshots/old-snapshot/
+    ```
+  </Card>
+
+  <Card title="Document snapshot contents" icon="file-lines">
+    Keep a manifest of what's in each snapshot:
+    ```bash
+    echo "Node 22, app v1.2.3, deps installed" > ~/.vmsan/snapshots/app-v1.2.3/README.txt
+    ```
+  </Card>
+</CardGroup>
+
+## Future Enhancements
+
+Upcoming vmsan releases may include:
+
+- CLI command to create snapshots: `vmsan snapshot create <vm-id> <snapshot-id>`
+- Diff snapshots for space efficiency
+- Snapshot export/import for sharing
+- Automatic snapshot scheduling
+
+Stay tuned!

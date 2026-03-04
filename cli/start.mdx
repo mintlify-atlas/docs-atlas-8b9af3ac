@@ -1,0 +1,138 @@
+---
+title: vmsan start
+description: Start a previously stopped VM
+---
+
+The `start` command restarts a VM that was previously stopped.
+
+<Note>
+This command requires root privileges. Run with: `sudo env "PATH=$PATH" vmsan start`
+</Note>
+
+## Usage
+
+```bash
+sudo vmsan start <vm-id>
+```
+
+## Arguments
+
+<ParamField path="vm-id" type="string" required>
+  The ID of the VM to start
+  
+  ```bash
+  sudo vmsan start vm-abc123def456
+  ```
+</ParamField>
+
+## Examples
+
+### Start a Stopped VM
+
+```bash
+# Find stopped VMs
+vmsan list
+
+# Start a specific VM
+sudo vmsan start vm-abc123def456
+```
+
+### Start with JSON Output
+
+```bash
+sudo vmsan --json start vm-abc123def456
+```
+
+## Output Example
+
+### Default Output
+
+```
+✓ Started vm-abc123def456
+  Process ID: 23456
+  Guest IP: 172.20.0.3
+  Network Policy: allow-all
+```
+
+### JSON Output
+
+```json
+{
+  "vmId": "vm-abc123def456",
+  "pid": 23456,
+  "guestIp": "172.20.0.3",
+  "networking": "allow-all"
+}
+```
+
+## Error Handling
+
+### VM Not Found
+
+```bash
+sudo vmsan start vm-invalid
+# Error: VM not found: vm-invalid
+```
+
+### VM Already Running
+
+```bash
+sudo vmsan start vm-abc123def456
+# Error: VM is already running
+```
+
+### Insufficient Permissions
+
+```bash
+vmsan start vm-abc123def456
+# Error: "vmsan start" requires root. Run with: sudo env "PATH=$PATH" vmsan start
+```
+
+## Use Cases
+
+### Restart After Maintenance
+
+```bash
+# Stop VM for updates
+sudo vmsan stop vm-abc123def456
+
+# ... perform maintenance ...
+
+# Restart VM
+sudo vmsan start vm-abc123def456
+```
+
+### Resume Work
+
+```bash
+# Find your stopped VM
+vmsan list
+
+# Start and connect
+sudo vmsan start vm-abc123def456
+vmsan connect vm-abc123def456
+```
+
+### Batch Restart
+
+```bash
+# Get all stopped VMs and restart them
+for vm in $(vmsan --json list | jq -r '.vms[] | select(.status == "stopped") | .id'); do
+  sudo vmsan start "$vm"
+done
+```
+
+## What Happens on Start
+
+1. **Validate VM**: Checks that the VM exists and is stopped
+2. **Restore State**: Loads VM configuration from state file
+3. **Start Firecracker**: Launches the Firecracker process in jailer
+4. **Network Setup**: Recreates TAP device and network namespace
+5. **Apply Policies**: Restores network policies and iptables rules
+6. **Boot VM**: Boots the VM with restored configuration
+
+## Related Commands
+
+- [`vmsan stop`](/cli/stop) - Stop a running VM
+- [`vmsan list`](/cli/list) - View all VMs and their status
+- [`vmsan connect`](/cli/connect) - Connect to the started VM

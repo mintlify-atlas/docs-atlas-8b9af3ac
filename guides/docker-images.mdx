@@ -1,0 +1,275 @@
+---
+title: Building Rootfs from Docker Images
+description: Use Docker and OCI images to create custom VM root filesystems
+---
+
+vmsan supports building VM root filesystems directly from Docker and OCI images using the `--from-image` flag.
+
+## Quick Start
+
+Create a VM from any Docker image:
+
+```bash
+vmsan create --from-image node:22-alpine
+```
+
+This downloads the image, extracts the filesystem, and boots a VM with it.
+
+## Supported Image Formats
+
+vmsan works with:
+
+- **Docker Hub images**: `node:22`, `python:3.13`, `ubuntu:24.04`
+- **Full references**: `docker.io/library/node:22-alpine`
+- **Private registries**: `gcr.io/my-project/my-image:latest`
+- **Specific digests**: `node@sha256:abc123...`
+
+## Image Reference Syntax
+
+```bash
+# Official images (implicitly docker.io/library/)
+vmsan create --from-image ubuntu:latest
+
+# Specific tag
+vmsan create --from-image node:22-alpine
+
+# Versioned tag
+vmsan create --from-image python:3.13.1
+
+# Full registry path
+vmsan create --from-image docker.io/library/redis:7
+
+# Alpine-based images (smaller)
+vmsan create --from-image node:22-alpine
+```
+
+## How It Works
+
+<Steps>
+  <Step title="Image pull">
+    vmsan pulls the specified image using Docker or a compatible OCI tool.
+  </Step>
+
+  <Step title="Layer extraction">
+    The image layers are extracted into a temporary directory.
+  </Step>
+
+  <Step title="Rootfs creation">
+    The extracted filesystem is converted to an ext4 disk image.
+  </Step>
+
+  <Step title="Agent injection">
+    The vmsan agent binary is injected into the rootfs at `/usr/local/bin/vmsan-agent`.
+  </Step>
+
+  <Step title="Boot">
+    The VM boots with the custom rootfs and the agent starts automatically.
+  </Step>
+</Steps>
+
+## Examples
+
+### Node.js Application
+
+```bash
+vmsan create \
+  --from-image node:22-alpine \
+  --runtime node22 \
+  --memory 512 \
+  --publish-port 3000
+```
+
+After creation, upload and run your app:
+
+```bash
+vmsan upload <vm-id> ./app.js /root/
+vmsan exec <vm-id> node /root/app.js
+```
+
+### Python Environment
+
+```bash
+vmsan create \
+  --from-image python:3.13-slim \
+  --runtime python3.13 \
+  --memory 256
+```
+
+Install packages and run scripts:
+
+```bash
+vmsan exec <vm-id> pip install requests
+vmsan exec <vm-id> python -c "import requests; print(requests.__version__)"
+```
+
+### Ubuntu with Tools
+
+```bash
+vmsan create \
+  --from-image ubuntu:24.04 \
+  --runtime base \
+  --memory 512 \
+  --disk 20gb
+```
+
+Install additional packages:
+
+```bash
+vmsan exec <vm-id> apt-get update
+vmsan exec <vm-id> apt-get install -y curl git
+```
+
+### Redis Server
+
+```bash
+vmsan create \
+  --from-image redis:7-alpine \
+  --memory 256 \
+  --publish-port 6379
+```
+
+Start Redis:
+
+```bash
+vmsan exec <vm-id> redis-server --daemonize yes
+```
+
+## Combining with Runtimes
+
+The `--runtime` flag still applies when using `--from-image`:
+
+```bash
+# node22-demo runtime with custom image
+vmsan create \
+  --from-image node:22-slim \
+  --runtime node22-demo \
+  --publish-port 8080
+```
+
+The `node22-demo` runtime auto-injects a welcome page that serves on the published port.
+
+<Note>
+  Some runtimes like `node22-demo` automatically select a default image if `--from-image` is not specified.
+</Note>
+
+## Image Caching
+
+vmsan caches extracted images in `~/.vmsan/registry/` to speed up subsequent VM creation:
+
+```bash
+~/.vmsan/registry/
+  node_22-alpine/
+    rootfs.ext4
+  python_3.13-slim/
+    rootfs.ext4
+```
+
+If the same image is used again, vmsan reuses the cached rootfs instead of re-downloading.
+
+### Cache Management
+
+To manually clear cached images:
+
+```bash
+rm -rf ~/.vmsan/registry/<image-name>
+```
+
+## Disk Size Considerations
+
+Images vary in size. Use `--disk` to allocate enough space:
+
+| Image | Typical Size | Recommended --disk |
+|-------|--------------|--------------------|
+| `alpine:latest` | ~7 MB | 5gb (default works) |
+| `node:22-alpine` | ~150 MB | 10gb (default) |
+| `ubuntu:24.04` | ~80 MB | 15gb |
+| `python:3.13` | ~1 GB | 20gb |
+| `node:22` (Debian) | ~1.1 GB | 20gb |
+
+Example with larger disk:
+
+```bash
+vmsan create --from-image ubuntu:24.04 --disk 20gb
+```
+
+## Networking and Registries
+
+By default, VMs created with `--from-image` use `--network-policy allow-all` to enable image pulls. If you need to restrict network access after creation, update the policy:
+
+```bash
+vmsan network <vm-id> --network-policy deny-all
+```
+
+## Troubleshooting
+
+### Image Pull Fails
+
+If the image cannot be pulled:
+
+1. **Check the image name**: Verify it exists on Docker Hub or your registry
+2. **Authentication**: For private registries, ensure Docker is authenticated:
+   ```bash
+   docker login <registry>
+   ```
+3. **Network access**: Ensure the host can reach the registry
+
+### Rootfs Extraction Fails
+
+If extraction fails:
+
+1. **Check disk space**: Ensure sufficient space in `/tmp` and `~/.vmsan/`
+2. **Permissions**: Verify you have write access to `~/.vmsan/registry/`
+3. **Docker availability**: Ensure Docker or a compatible tool is installed
+
+### Agent Not Starting
+
+If the agent doesn't start inside the VM:
+
+1. **Check architecture**: Ensure the image matches your host architecture (x86_64 or aarch64)
+2. **Missing dependencies**: Some minimal images (like `scratch`) lack required libraries
+3. **Agent path**: Verify `/usr/local/bin/vmsan-agent` exists in the rootfs
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Use Alpine variants" icon="mountain">
+    Alpine-based images are smaller and faster to extract:
+    ```bash
+    vmsan create --from-image node:22-alpine
+    ```
+  </Card>
+
+  <Card title="Pin versions" icon="thumbtack">
+    Use specific tags for reproducibility:
+    ```bash
+    vmsan create --from-image python:3.13.1-alpine
+    ```
+  </Card>
+
+  <Card title="Allocate enough disk" icon="hard-drive">
+    Check image size first and add headroom:
+    ```bash
+    vmsan create --from-image ubuntu:24.04 --disk 20gb
+    ```
+  </Card>
+
+  <Card title="Leverage caching" icon="arrow-rotate-right">
+    Reuse the same base images across VMs to benefit from the cache.
+  </Card>
+</CardGroup>
+
+## Advanced: Custom Registries
+
+For private or custom registries, use the full path:
+
+```bash
+vmsan create --from-image gcr.io/my-project/my-app:v1.2.3
+```
+
+Ensure Docker authentication is configured:
+
+```bash
+cat ~/.docker/config.json
+```
+
+vmsan uses the same credentials as Docker CLI.

@@ -1,80 +1,346 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quickstart
+description: Create your first vmsan microVM and learn essential commands for VM management, command execution, and file transfers
 ---
 
-## Get started in three steps
+## Your first VM
 
-Get your documentation site running locally and make your first customization.
+Create and start a microVM with a single command:
 
-### Step 1: Set up your local environment
+```bash
+sudo env "PATH=$PATH" vmsan create --runtime node22 --memory 512 --cpus 2
+```
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+You'll see output like:
 
-### Step 2: Deploy your changes
+```
+✔ VM created: a1b2c3d4
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+╭─────────────────────────────────────────────────────────────╮
+│  VM ID:       a1b2c3d4e5f6g7h8                              │
+│  Runtime:     node22                                         │
+│  Resources:   2 vCPUs, 512 MiB RAM                          │
+│  Network:     172.16.0.2 (guest) ↔ 172.16.0.1 (host)       │
+│  Status:      Running (PID 12345)                           │
+╰─────────────────────────────────────────────────────────────╯
+```
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+<Note>
+vmsan requires root privileges for TAP device networking and jailer setup. Use `sudo env "PATH=$PATH"` to preserve your environment.
+</Note>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+## Essential commands
 
-### Step 3: Go live
+### List all VMs
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+See all VMs and their status:
+
+```bash
+vmsan list
+```
+
+Output:
+
+```
+ID          STATUS    RUNTIME  MEMORY  CPUS  IP
+a1b2c3d4    running   node22   512     2     172.16.0.2
+b2c3d4e5    stopped   base     256     1     172.16.1.2
+```
+
+<Tip>
+Use the alias `vmsan ls` for faster typing.
+</Tip>
+
+### Execute commands
+
+Run commands inside a VM:
+
+```bash
+vmsan exec a1b2c3d4 node --version
+```
+
+With environment variables and sudo:
+
+```bash
+vmsan exec a1b2c3d4 --sudo --env NODE_ENV=production node app.js
+```
+
+### Interactive shell
+
+Open an interactive shell session:
+
+```bash
+vmsan exec -i a1b2c3d4 bash
+```
+
+Or use the dedicated connect command:
+
+```bash
+vmsan connect a1b2c3d4
+```
+
+<Note>
+Interactive mode (`-i`) requires a TTY. It uses WebSocket PTY for full terminal support including colors, cursor positioning, and readline.
+</Note>
+
+### File transfers
+
+Upload files to a VM:
+
+```bash
+vmsan upload a1b2c3d4 ./local-file.txt /home/ubuntu/remote-file.txt
+```
+
+Download files from a VM:
+
+```bash
+vmsan download a1b2c3d4 /var/log/app.log ./app.log
+```
+
+### Stop and remove VMs
+
+Stop a running VM:
+
+```bash
+sudo env "PATH=$PATH" vmsan stop a1b2c3d4
+```
+
+Remove a VM completely:
+
+```bash
+sudo env "PATH=$PATH" vmsan remove a1b2c3d4
+```
+
+<Tip>
+Use the alias `vmsan rm` instead of `remove`.
+</Tip>
+
+## Common workflows
+
+### Create a VM from a Docker image
+
+Build a custom rootfs from any Docker image:
+
+```bash
+sudo env "PATH=$PATH" vmsan create --from-image node:22-alpine
+```
+
+vmsan will:
+1. Pull the Docker image
+2. Extract the filesystem
+3. Inject the vmsan agent
+4. Convert to an ext4 rootfs
+5. Boot the VM
+
+<Note>
+The first build from an image takes 30-60 seconds. Subsequent VMs using the same image reuse the cached rootfs from `~/.vmsan/registry/`.
+</Note>
+
+### Run a Python script
+
+Create a Python runtime VM and execute a script:
+
+<Steps>
+  <Step title="Create a Python VM">
+    ```bash
+    sudo env "PATH=$PATH" vmsan create --runtime python3.13 --memory 512
+    ```
+  </Step>
+
+  <Step title="Upload your script">
+    ```bash
+    vmsan upload <vm-id> ./analyze.py /home/ubuntu/analyze.py
+    ```
+  </Step>
+
+  <Step title="Execute the script">
+    ```bash
+    vmsan exec <vm-id> python3 /home/ubuntu/analyze.py
+    ```
+  </Step>
+</Steps>
+
+### Quick debugging session
+
+Create a VM, connect to it, and auto-remove when done:
+
+```bash
+# Create and connect
+sudo env "PATH=$PATH" vmsan create --runtime base --connect
+
+# ... do your work ...
+
+# Exit the shell (Ctrl+D)
+# Then remove the VM
+sudo env "PATH=$PATH" vmsan rm <vm-id>
+```
+
+## Runtime options
+
+vmsan supports multiple preconfigured runtimes:
+
+| Runtime | Description | Use case |
+|---------|-------------|----------|
+| `base` | Ubuntu 24.04 minimal | General purpose |
+| `node22` | Node.js 22 | JavaScript/TypeScript execution |
+| `node22-demo` | Node.js 22 + welcome page | Demo and testing |
+| `python3.13` | Python 3.13 | Python script execution |
+
+Specify a runtime with `--runtime`:
+
+```bash
+sudo env "PATH=$PATH" vmsan create --runtime python3.13
+```
+
+<Tip>
+Use `--from-image` to create custom runtimes from any Docker image, regardless of the `--runtime` flag.
+</Tip>
+
+## Network policies
+
+vmsan provides built-in network isolation with three policies:
+
+<CodeGroup>
+  ```bash Allow all (default)
+  sudo env "PATH=$PATH" vmsan create --network allow
+  ```
+
+  ```bash Deny all
+  sudo env "PATH=$PATH" vmsan create --network deny
+  ```
+
+  ```bash Custom (domain allowlist)
+  sudo env "PATH=$PATH" vmsan create --network custom \
+    --allow-domain github.com \
+    --allow-domain api.stripe.com
+  ```
+</CodeGroup>
+
+### Advanced network options
+
+Combine domain allowlists with CIDR rules:
+
+```bash
+sudo env "PATH=$PATH" vmsan create --network custom \
+  --allow-domain example.com \
+  --allow-cidr 10.0.0.0/8 \
+  --deny-cidr 10.1.1.0/24
+```
+
+<Warning>
+Domain filtering is DNS-based and best effort. Direct-IP connections and DNS-over-HTTPS (DoH) may bypass allowlists.
+</Warning>
+
+### Publish ports
+
+Expose VM ports to the host:
+
+```bash
+sudo env "PATH=$PATH" vmsan create --runtime node22 \
+  --publish-port 3000:3000 \
+  --publish-port 8080:80
+```
+
+Format: `<host-port>:<vm-port>`
+
+## Resource configuration
+
+Customize CPU, memory, and disk:
+
+```bash
+sudo env "PATH=$PATH" vmsan create \
+  --cpus 4 \
+  --memory 2048 \
+  --disk-size 10g
+```
+
+### Resource limits
+
+- **CPUs:** 1-64 (default: 1)
+- **Memory:** In MiB, e.g., 512, 1024, 2048 (default: 128)
+- **Disk:** Size with unit, e.g., 5g, 10g, 20g (default: 2g)
+
+<Note>
+Memory is specified in MiB (mebibytes), not MB. 1024 MiB = 1 GiB.
+</Note>
+
+## Global flags
+
+All vmsan commands support these flags:
+
+### JSON output
+
+Get structured output for scripting:
+
+```bash
+vmsan list --json
+```
+
+Output:
+
+```json
+{
+  "vms": [
+    {
+      "id": "a1b2c3d4e5f6g7h8",
+      "status": "running",
+      "runtime": "node22",
+      "memMib": 512,
+      "vcpus": 2,
+      "guestIp": "172.16.0.2"
+    }
+  ]
+}
+```
+
+### Verbose logging
+
+Show detailed debug output:
+
+```bash
+vmsan create --verbose --runtime base
+```
+
+<Tip>
+Use `--verbose` to troubleshoot VM creation issues or see the full Firecracker API calls.
+</Tip>
+
+## Command reference
+
+Quick reference of all commands:
+
+| Command | Alias | Description |
+|---------|-------|-------------|
+| `create` | | Create and start a new microVM |
+| `list` | `ls` | List all VMs |
+| `start` | | Start a stopped VM |
+| `stop` | | Stop a running VM |
+| `remove` | `rm` | Remove a VM |
+| `exec` | | Execute a command inside a running VM |
+| `connect` | | Open an interactive shell to a VM |
+| `upload` | | Upload files to a VM |
+| `download` | | Download files from a VM |
+| `network` | | Update network policy on a running VM |
+
+<Note>
+Commands that modify VMs (`create`, `start`, `stop`, `remove`) require root privileges.
+</Note>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
+Now that you've created your first VM, explore advanced features:
 
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Network policies" icon="shield" href="/network-policies">
+    Configure domain allowlists, CIDR rules, and port publishing
+  </Card>
+  <Card title="Docker images" icon="docker" href="/docker-images">
+    Build custom rootfs from any OCI image
+  </Card>
+  <Card title="VM snapshots" icon="camera" href="/snapshots">
+    Save and restore VM state
+  </Card>
+  <Card title="CLI reference" icon="terminal" href="/cli-reference">
+    Complete command and flag reference
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

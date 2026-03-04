@@ -1,0 +1,415 @@
+---
+title: AgentClient
+description: Client for executing commands inside running VMs
+---
+
+## Overview
+
+The `AgentClient` class provides a client for the vmsan-agent running inside VMs. It allows you to execute commands, write files, and manage shell sessions.
+
+## Constructor
+
+```typescript
+new AgentClient(baseUrl: string, token: string)
+```
+
+<ParamField path="baseUrl" type="string" required>
+  Base URL of the agent (e.g., "http://172.16.0.2:3050")
+</ParamField>
+
+<ParamField path="token" type="string" required>
+  Authentication token for the agent
+</ParamField>
+
+**Example:**
+
+```typescript
+const agent = new AgentClient("http://172.16.0.2:3050", state.agentToken);
+```
+
+## Methods
+
+### health()
+
+Checks the health status of the agent.
+
+```typescript
+async health(): Promise<{ status: string; version: string }>
+```
+
+<ResponseField name="status" type="string">
+  Health status ("ok")
+</ResponseField>
+
+<ResponseField name="version" type="string">
+  Agent version string
+</ResponseField>
+
+**Example:**
+
+```typescript
+const health = await agent.health();
+console.log(`Agent version: ${health.version}`);
+```
+
+### run()
+
+Executes a command and streams output events.
+
+```typescript
+async *run(
+  params: RunParams,
+  signal?: AbortSignal
+): AsyncGenerator<RunEvent>
+```
+
+<ParamField path="params" type="RunParams" required>
+  Command execution parameters
+</ParamField>
+
+<ParamField path="signal" type="AbortSignal">
+  Optional abort signal to cancel execution
+</ParamField>
+
+#### RunParams
+
+<ParamField path="cmd" type="string" required>
+  Command to execute
+</ParamField>
+
+<ParamField path="args" type="string[]">
+  Command arguments
+</ParamField>
+
+<ParamField path="cwd" type="string">
+  Working directory
+</ParamField>
+
+<ParamField path="env" type="Record<string, string>">
+  Environment variables
+</ParamField>
+
+<ParamField path="timeoutMs" type="number">
+  Execution timeout in milliseconds
+</ParamField>
+
+<ParamField path="detached" type="boolean">
+  Run process in detached mode
+</ParamField>
+
+<ParamField path="user" type="string">
+  User to run command as
+</ParamField>
+
+#### RunEvent
+
+<ResponseField name="type" type="RunEventType">
+  Event type: "started", "stdout", "stderr", "exit", "timeout", or "error"
+</ResponseField>
+
+<ResponseField name="data" type="string">
+  Output data (for stdout/stderr events)
+</ResponseField>
+
+<ResponseField name="id" type="string">
+  Command ID (for started event)
+</ResponseField>
+
+<ResponseField name="pid" type="number">
+  Process ID (for started event)
+</ResponseField>
+
+<ResponseField name="exitCode" type="number">
+  Exit code (for exit event)
+</ResponseField>
+
+<ResponseField name="ts" type="string">
+  Event timestamp
+</ResponseField>
+
+<ResponseField name="error" type="string">
+  Error message (for error event)
+</ResponseField>
+
+**Example:**
+
+```typescript
+for await (const event of agent.run({ cmd: "ls", args: ["-la"] })) {
+  switch (event.type) {
+    case "started":
+      console.log(`Command started with PID ${event.pid}`);
+      break;
+    case "stdout":
+      process.stdout.write(event.data);
+      break;
+    case "stderr":
+      process.stderr.write(event.data);
+      break;
+    case "exit":
+      console.log(`Command exited with code ${event.exitCode}`);
+      break;
+  }
+}
+```
+
+### runCommand()
+
+Executes a command and waits for completion (convenience wrapper).
+
+```typescript
+async runCommand(
+  cmd: string,
+  args?: string[],
+  opts?: { signal?: AbortSignal }
+): Promise<CommandFinished>
+
+async runCommand(params: RunCommandParams): Promise<CommandFinished>
+```
+
+<ParamField path="cmd" type="string" required>
+  Command to execute
+</ParamField>
+
+<ParamField path="args" type="string[]">
+  Command arguments
+</ParamField>
+
+<ParamField path="opts.signal" type="AbortSignal">
+  Optional abort signal
+</ParamField>
+
+<ResponseField name="stdout" type="string">
+  Captured stdout
+</ResponseField>
+
+<ResponseField name="stderr" type="string">
+  Captured stderr
+</ResponseField>
+
+<ResponseField name="exitCode" type="number">
+  Process exit code
+</ResponseField>
+
+**Example:**
+
+```typescript
+const result = await agent.runCommand("npm", ["install"]);
+console.log(result.stdout);
+if (result.exitCode !== 0) {
+  console.error(result.stderr);
+}
+```
+
+### writeFiles()
+
+Writes multiple files to the VM filesystem.
+
+```typescript
+async writeFiles(
+  files: WriteFileEntry[],
+  extractDir?: string
+): Promise<void>
+```
+
+<ParamField path="files" type="WriteFileEntry[]" required>
+  Array of files to write
+</ParamField>
+
+<ParamField path="extractDir" type="string">
+  Base directory to extract files into
+</ParamField>
+
+#### WriteFileEntry
+
+<ParamField path="path" type="string" required>
+  File path (relative to extractDir if provided)
+</ParamField>
+
+<ParamField path="content" type="Buffer" required>
+  File content as Buffer
+</ParamField>
+
+**Example:**
+
+```typescript
+await agent.writeFiles(
+  [
+    {
+      path: "app.js",
+      content: Buffer.from("console.log('Hello');"),
+    },
+    {
+      path: "package.json",
+      content: Buffer.from(JSON.stringify({ name: "app", version: "1.0.0" })),
+    },
+  ],
+  "/home/ubuntu/project"
+);
+```
+
+### readFile()
+
+Reads a file from the VM filesystem.
+
+```typescript
+async readFile(path: string): Promise<Buffer | null>
+```
+
+<ParamField path="path" type="string" required>
+  Absolute path to the file
+</ParamField>
+
+<ResponseField name="return" type="Buffer | null">
+  File contents, or null if not found
+</ResponseField>
+
+**Example:**
+
+```typescript
+const content = await agent.readFile("/home/ubuntu/.bashrc");
+if (content) {
+  console.log(content.toString());
+}
+```
+
+### listShellSessions()
+
+Lists active shell sessions.
+
+```typescript
+async listShellSessions(): Promise<SessionInfo[]>
+```
+
+<ResponseField name="return" type="SessionInfo[]">
+  Array of active shell sessions
+</ResponseField>
+
+#### SessionInfo
+
+<ResponseField name="sessionId" type="string">
+  Unique session identifier
+</ResponseField>
+
+<ResponseField name="shell" type="string">
+  Shell executable path
+</ResponseField>
+
+<ResponseField name="createdAt" type="string">
+  Session creation timestamp
+</ResponseField>
+
+<ResponseField name="subscriberCount" type="number">
+  Number of active WebSocket connections
+</ResponseField>
+
+**Example:**
+
+```typescript
+const sessions = await agent.listShellSessions();
+console.log(`Active sessions: ${sessions.length}`);
+```
+
+### killShellSession()
+
+Terminates a shell session.
+
+```typescript
+async killShellSession(sessionId: string): Promise<void>
+```
+
+<ParamField path="sessionId" type="string" required>
+  The session ID to terminate
+</ParamField>
+
+**Example:**
+
+```typescript
+await agent.killShellSession("session-abc123");
+```
+
+### killCommand()
+
+Sends a signal to a running command.
+
+```typescript
+async killCommand(
+  cmdId: string,
+  signal?: string,
+  abortSignal?: AbortSignal
+): Promise<void>
+```
+
+<ParamField path="cmdId" type="string" required>
+  Command ID (from the "started" event)
+</ParamField>
+
+<ParamField path="signal" type="string">
+  Signal name (e.g., "SIGTERM", "SIGKILL")
+</ParamField>
+
+<ParamField path="abortSignal" type="AbortSignal">
+  Optional abort signal
+</ParamField>
+
+**Example:**
+
+```typescript
+let cmdId: string;
+for await (const event of agent.run({ cmd: "sleep", args: ["300"] })) {
+  if (event.type === "started") {
+    cmdId = event.id!;
+  }
+}
+
+// Later, kill the command
+await agent.killCommand(cmdId, "SIGTERM");
+```
+
+## Complete Example
+
+```typescript
+import { AgentClient } from "vmsan";
+
+const agent = new AgentClient(
+  `http://${vmState.network.guestIp}:3050`,
+  vmState.agentToken
+);
+
+// Check agent health
+const health = await agent.health();
+console.log(`Agent ready: ${health.version}`);
+
+// Write application files
+await agent.writeFiles(
+  [
+    {
+      path: "server.js",
+      content: Buffer.from(`
+        const http = require('http');
+        const server = http.createServer((req, res) => {
+          res.end('Hello from VM!');
+        });
+        server.listen(3000);
+      `),
+    },
+  ],
+  "/home/ubuntu/app"
+);
+
+// Install dependencies and start server
+await agent.runCommand("npm", ["init", "-y"], {
+  cwd: "/home/ubuntu/app",
+});
+
+const result = await agent.runCommand("node", ["server.js"], {
+  cwd: "/home/ubuntu/app",
+  detached: true,
+});
+
+console.log("Server started");
+```
+
+## Related
+
+- [ShellSession](/api/shell-session) - Interactive shell sessions
+- [Types](/api/types) - Type definitions

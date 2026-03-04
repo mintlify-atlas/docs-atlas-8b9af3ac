@@ -1,0 +1,418 @@
+---
+title: Programmatic API
+description: Using vmsan as a library in your TypeScript/JavaScript applications
+---
+
+## Overview
+
+vmsan can be used programmatically as a TypeScript/JavaScript library. Instead of using the CLI, you can integrate VM lifecycle management directly into your application.
+
+## Installation
+
+```bash
+npm install vmsan
+# or
+bun add vmsan
+```
+
+## Core API
+
+### Creating a VMService
+
+The main entry point is the `createVmsan()` function, which returns a `VMService` instance:
+
+```typescript
+import { createVmsan } from "vmsan";
+
+const vmsan = await createVmsan();
+```
+
+#### With Custom Options
+
+```typescript
+import { createVmsan, vmsanPaths, createSilentLogger } from "vmsan";
+
+const vmsan = await createVmsan({
+  // Custom base directory
+  paths: "/custom/vmsan/dir",
+  // Or provide full path configuration
+  paths: vmsanPaths("/custom/vmsan/dir"),
+  
+  // Custom logger (silent, default, or your own)
+  logger: createSilentLogger(),
+  
+  // Add plugins for lifecycle hooks
+  plugins: [myPlugin],
+});
+```
+
+See `src/context.ts:9-14` for the full `VmsanOptions` interface.
+
+### VM Operations
+
+#### Create a VM
+
+```typescript
+const result = await vmsan.create({
+  vcpus: 2,
+  memMib: 512,
+  runtime: "node22",
+  networkPolicy: "allow-all",
+  ports: [3000, 8080],
+  timeoutMs: 300000, // 5 minutes
+});
+
+console.log(`VM created: ${result.vmId}`);
+console.log(`PID: ${result.pid}`);
+console.log(`Status: ${result.state.status}`);
+```
+
+**Available options** (see `src/services/vm.ts:39-60`):
+
+```typescript
+interface CreateVmOptions {
+  vcpus?: number;              // Default: 1
+  memMib?: number;             // Default: 128
+  diskSizeGb?: number;         // Default: 10
+  kernelPath?: string;         // Auto-detected from ~/.vmsan/kernels
+  rootfsPath?: string;         // Auto-detected from ~/.vmsan/rootfs
+  fromImage?: ImageReference;  // Build from Docker image
+  project?: string;            // Project label
+  runtime?: "base" | "node22" | "python3.13";
+  networkPolicy?: "allow-all" | "deny-all" | "custom";
+  domains?: string[];          // Allowed domains for 'custom' policy
+  allowedCidrs?: string[];     // Allowed CIDR ranges
+  deniedCidrs?: string[];      // Denied CIDR ranges
+  ports?: number[];            // Published ports
+  bandwidthMbit?: number;      // Network bandwidth limit
+  disableNetns?: boolean;      // Disable network namespace isolation
+  disableSeccomp?: boolean;    // Disable seccomp filtering
+  disablePidNs?: boolean;      // Disable PID namespace
+  disableCgroup?: boolean;     // Disable cgroup limits
+  timeoutMs?: number;          // Auto-kill timeout
+  snapshotId?: string;         // Restore from snapshot
+}
+```
+
+#### List VMs
+
+```typescript
+const vms = vmsan.list();
+
+for (const vm of vms) {
+  console.log(`${vm.id} - ${vm.status} - ${vm.network.guestIp}`);
+}
+```
+
+#### Get VM Details
+
+```typescript
+const vm = vmsan.get("vm-abc123");
+
+if (vm) {
+  console.log(`Status: ${vm.status}`);
+  console.log(`Guest IP: ${vm.network.guestIp}`);
+  console.log(`vCPUs: ${vm.vcpuCount}`);
+  console.log(`Memory: ${vm.memSizeMib} MiB`);
+}
+```
+
+#### Start a Stopped VM
+
+```typescript
+const result = await vmsan.start("vm-abc123");
+
+if (result.success) {
+  console.log(`VM started with PID: ${result.pid}`);
+} else {
+  console.error(`Failed to start: ${result.error?.message}`);
+}
+```
+
+#### Stop a Running VM
+
+```typescript
+const result = await vmsan.stop("vm-abc123");
+
+if (result.success) {
+  console.log("VM stopped successfully");
+}
+```
+
+#### Remove a VM
+
+```typescript
+// Remove a stopped VM
+const result = await vmsan.remove("vm-abc123");
+
+// Force remove a running VM (stops it first)
+const result = await vmsan.remove("vm-abc123", { force: true });
+```
+
+#### Update Network Policy
+
+```typescript
+const result = await vmsan.updateNetworkPolicy(
+  "vm-abc123",
+  "custom",
+  ["*.example.com", "api.github.com"],  // allowed domains
+  ["10.0.0.0/8"],                        // allowed CIDRs
+  ["169.254.0.0/16"]                     // denied CIDRs
+);
+
+if (result.success) {
+  console.log(`Policy changed from ${result.previousPolicy} to ${result.newPolicy}`);
+}
+```
+
+## Advanced Usage
+
+### Custom State Store
+
+Implement your own state storage backend (e.g., Redis, PostgreSQL):
+
+```typescript
+import { VmStateStore, VmState } from "vmsan";
+
+class RedisVmStateStore implements VmStateStore {
+  constructor(private redis: RedisClient) {}
+  
+  save(state: VmState): void {
+    this.redis.set(`vm:${state.id}`, JSON.stringify(state));
+  }
+  
+  load(id: string): VmState | null {
+    const data = this.redis.get(`vm:${id}`);
+    return data ? JSON.parse(data) : null;
+  }
+  
+  list(): VmState[] {
+    // Implementation
+  }
+  
+  update(id: string, updates: Partial<VmState>): void {
+    // Implementation
+  }
+  
+  delete(id: string): void {
+    this.redis.del(`vm:${id}`);
+  }
+  
+  allocateNetworkSlot(): number {
+    // Implementation
+  }
+}
+
+const vmsan = await createVmsan({
+  store: new RedisVmStateStore(redisClient),
+});
+```
+
+### Lifecycle Hooks with Plugins
+
+Create plugins to hook into VM lifecycle events:
+
+```typescript
+import { definePlugin, VmsanPlugin } from "vmsan";
+
+const telemetryPlugin = definePlugin({
+  name: "telemetry",
+  async setup(ctx) {
+    // Hook into VM creation
+    ctx.hooks.hook("vm:afterCreate", async (state) => {
+      console.log(`VM created: ${state.id}`);
+      await sendMetrics("vm.created", { vmId: state.id });
+    });
+    
+    // Hook into VM start
+    ctx.hooks.hook("vm:afterStart", async (state) => {
+      console.log(`VM started: ${state.id}`);
+    });
+    
+    // Hook into errors
+    ctx.hooks.hook("vm:error", async ({ vmId, error, phase }) => {
+      console.error(`VM ${vmId} error during ${phase}: ${error.message}`);
+      await sendAlert("vm.error", { vmId, phase, error: error.message });
+    });
+    
+    // Hook into network events
+    ctx.hooks.hook("network:afterSetup", async ({ vmId, networkConfig }) => {
+      console.log(`Network setup for ${vmId}: ${networkConfig.guestIp}`);
+    });
+  },
+});
+
+const vmsan = await createVmsan({
+  plugins: [telemetryPlugin],
+});
+```
+
+**Available hooks** (see `src/hooks.ts:8-52`):
+
+- `vm:beforeCreate` - Before VM creation starts
+- `vm:afterCreate` - After VM is created and running
+- `vm:beforeStart` - Before starting a stopped VM
+- `vm:afterStart` - After VM is started
+- `vm:beforeStop` - Before stopping a VM
+- `vm:afterStop` - After VM is stopped
+- `vm:beforeRemove` - Before removing a VM
+- `vm:afterRemove` - After VM is removed
+- `vm:error` - When an error occurs during any phase
+- `network:afterSetup` - After network is configured
+- `network:afterTeardown` - After network is torn down
+- `network:policyChange` - When network policy is updated
+
+### Custom Logger
+
+Provide your own logging implementation:
+
+```typescript
+import { VmsanLogger } from "vmsan";
+
+const customLogger: VmsanLogger = {
+  debug: (...args) => console.debug("[DEBUG]", ...args),
+  info: (...args) => console.info("[INFO]", ...args),
+  success: (...args) => console.log("[SUCCESS]", ...args),
+  warn: (...args) => console.warn("[WARN]", ...args),
+  error: (...args) => console.error("[ERROR]", ...args),
+  start: (...args) => console.log("[START]", ...args),
+  box: (message) => console.log(`\n${message}\n`),
+  withTag: (tag) => customLogger, // Return scoped logger
+};
+
+const vmsan = await createVmsan({ logger: customLogger });
+```
+
+### Direct Service Access
+
+Access lower-level services for advanced use cases:
+
+```typescript
+import { FirecrackerClient, AgentClient } from "vmsan";
+
+// Direct Firecracker API access
+const fc = new FirecrackerClient("/path/to/firecracker.socket");
+await fc.boot("kernel/vmlinux", "console=ttyS0 reboot=k panic=1");
+await fc.configure(2, 512);
+await fc.start();
+
+// Direct agent API access
+const agent = new AgentClient("http://172.16.0.2:9119", "token");
+const result = await agent.run({
+  command: "ls -la",
+  workDir: "/home",
+  env: { MY_VAR: "value" },
+});
+```
+
+## Error Handling
+
+All vmsan errors extend `VmsanError` with typed error codes:
+
+```typescript
+import { VmsanError, VmError, ValidationError } from "vmsan";
+
+try {
+  await vmsan.create({ memMib: -1 });
+} catch (error) {
+  if (error instanceof ValidationError) {
+    console.error(`Validation error: ${error.message}`);
+    console.error(`Code: ${error.code}`);
+  } else if (error instanceof VmError) {
+    console.error(`VM error: ${error.message}`);
+    console.error(`VM ID: ${error.vmId}`);
+  } else if (error instanceof VmsanError) {
+    console.error(`vmsan error: ${error.message}`);
+  }
+}
+```
+
+**Error types** (see `src/errors/index.ts`):
+
+- `ValidationError` - Invalid input or configuration
+- `VmError` - VM-specific errors (not found, wrong state, etc.)
+- `FirecrackerApiError` - Firecracker API failures
+- `NetworkError` - Network setup failures
+- `TimeoutError` - Operation timeouts
+- `SetupError` - Missing binaries or configuration
+
+## TypeScript Types
+
+vmsan is written in TypeScript and exports all types:
+
+```typescript
+import type {
+  VmState,
+  VmNetwork,
+  CreateVmOptions,
+  CreateVmResult,
+  StartVmResult,
+  StopResult,
+  VmsanContext,
+  VmsanOptions,
+  VmsanHooks,
+  VmsanPlugin,
+  VmsanLogger,
+} from "vmsan";
+```
+
+## Complete Example
+
+Here's a full example that creates a VM, runs a command, and cleans up:
+
+```typescript
+import { createVmsan, resolveVmState, waitForAgent } from "vmsan";
+
+async function main() {
+  const vmsan = await createVmsan();
+  
+  try {
+    // Create VM
+    console.log("Creating VM...");
+    const { vmId, state } = await vmsan.create({
+      runtime: "node22",
+      memMib: 512,
+      vcpus: 2,
+      networkPolicy: "custom",
+      domains: ["*.npmjs.org", "registry.npmjs.org"],
+      timeoutMs: 600000, // 10 minutes
+    });
+    
+    console.log(`VM created: ${vmId}`);
+    console.log(`Guest IP: ${state.network.guestIp}`);
+    
+    // Wait for agent to be ready
+    const vmContext = resolveVmState(state);
+    await waitForAgent(vmContext, 30000);
+    
+    // Run command via agent
+    const agent = new AgentClient(
+      `http://${state.network.guestIp}:${state.agentPort}`,
+      state.agentToken!
+    );
+    
+    const result = await agent.run({
+      command: "node --version",
+    });
+    
+    console.log(`Output: ${result.stdout}`);
+    console.log(`Exit code: ${result.exitCode}`);
+    
+  } catch (error) {
+    console.error("Error:", error);
+  } finally {
+    // Cleanup
+    const vms = vmsan.list();
+    for (const vm of vms) {
+      await vmsan.remove(vm.id, { force: true });
+    }
+  }
+}
+
+main();
+```
+
+## Next Steps
+
+- [Configuration Options](/advanced/configuration)
+- [Troubleshooting](/advanced/troubleshooting)

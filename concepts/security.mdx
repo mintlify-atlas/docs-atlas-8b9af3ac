@@ -1,0 +1,459 @@
+---
+title: Security Model
+description: Multi-layer isolation with jailer, seccomp, cgroups, and network namespaces
+---
+
+## Isolation Layers
+
+vmsan applies **defense in depth** with multiple security boundaries:
+
+<CardGroup cols={2}>
+  <Card title="Hardware" icon="microchip">
+    KVM-based virtualization with dedicated kernel per VM
+  </Card>
+  <Card title="Filesystem" icon="folder">
+    Chroot jails with read-only kernel and per-VM rootfs
+  </Card>
+  <Card title="System calls" icon="terminal">
+    Seccomp-BPF filters allow-listing ~150 syscalls
+  </Card>
+  <Card title="Resources" icon="gauge">
+    cgroups enforce CPU/memory limits per VM
+  </Card>
+  <Card title="Network" icon="network-wired">
+    Dedicated namespaces with iptables-based policies
+  </Card>
+  <Card title="Process" icon="gears">
+    PID namespaces isolate process trees
+  </Card>
+</CardGroup>
+
+## Hardware Isolation (KVM)
+
+### Virtual machines vs. containers
+
+Unlike Docker containers which share the host kernel, vmsan VMs run their own kernel and use hardware-assisted virtualization (KVM).
+
+<Note>
+  **Why this matters**: A kernel exploit in a container can compromise the entire host. In a VM, the attacker is confined to the guest kernel.
+</Note>
+
+### Minimal attack surface
+
+Firecracker's VMM is ~50,000 lines of Rust, compared to:
+- QEMU: ~1.5 million lines of C
+- Linux kernel: ~30 million lines of C
+- Docker (runc + containerd): ~200k lines of Go
+
+**Supported devices**:
+- virtio-block (block storage)
+- virtio-net (networking)
+- virtio-vsock (optional, disabled by default)
+- Serial console
+
+No USB, GPU, or legacy device emulation.
+
+## Filesystem Isolation (Jailer Chroot)
+
+The jailer creates a chroot jail before starting Firecracker. The VMM process cannot access files outside this directory.
+
+### Chroot structure
+
+```
+~/.vmsan/jailer/firecracker/<vm-id>/root/
+├── kernel/
+│   └── vmlinux          # Read-only, hard-linked (shared)
+├── rootfs/
+│   └── rootfs.ext4      # Writable, per-VM copy
+├── run/
+│   └── firecracker.socket  # API socket
+└── snapshot/
+```
+
+**Security properties**:
+
+<AccordionGroup>
+  <Accordion title="Hard-linked kernel">
+    The kernel at `kernel/vmlinux` is a hard link to `~/.vmsan/kernels/vmlinux`. This saves disk space and prevents VMs from modifying the shared kernel binary.
+  </Accordion>
+  
+  <Accordion title="Per-VM rootfs">
+    Each VM gets a writable **copy** of the base rootfs. Compromising the rootfs does not affect other VMs or the host.
+  </Accordion>
+  
+  <Accordion title="No host access">
+    The VMM process cannot access `/home`, `/etc`, or any other host directories. Even if an attacker escapes the VM, they are still confined to the chroot.
+  </Accordion>
+</AccordionGroup>
+
+### Rootfs injection
+
+Before boot, vmsan mounts the rootfs and injects the agent binary and systemd service (`src/lib/jailer.ts:146-210`):
+
+```typescript
+const tmpMount = join(paths.rootDir, "tmp-mount");
+mkdirSync(tmpMount, { recursive: true });
+execSync(`sudo mount -o loop "${paths.rootfsPath}" "${tmpMount}"`);
+
+// Inject agent binary
+const agentDst = join(tmpMount, "usr", "local", "bin", "vmsan-agent");
+copyFileSync(agentBinaryPath, agentDst);
+execSync(`chmod 755 "${agentDst}"`);
+
+// Inject systemd service
+writeFileSync(
+  join(tmpMount, "etc", "systemd", "system", "vmsan-agent.service"),
+  generateAgentService()
+);
+
+execSync(`sudo umount "${tmpMount}"`);
+```
+
+<Warning>
+  The mount operation runs with `sudo` and has full access to the host. Ensure `agentBinaryPath` points to a trusted binary.
+</Warning>
+
+## Syscall Filtering (Seccomp)
+
+Seccomp-BPF (Berkeley Packet Filter) restricts which system calls the Firecracker VMM can invoke.
+
+### Filter compilation
+
+vmsan uses Firecracker's `seccompiler-bin` tool to compile JSON filters to BPF bytecode (`src/lib/seccomp.ts:14-37`):
+
+```typescript
+export function compileSeccompFilter(
+  jsonPath: string,
+  outputPath: string,
+  arch: string = "x86_64"
+): void {
+  // Validate filter size (max 1 MB)
+  const stat = statSync(jsonPath);
+  if (stat.size > 1_048_576) {
+    throw new Error(`Filter too large: ${stat.size} bytes`);
+  }
+  
+  execFileSync(
+    "seccompiler-bin",
+    ["--input-file", jsonPath,
+     "--target-arch", arch,
+     "--output-file", outputPath],
+    { stdio: "pipe" }
+  );
+}
+```
+
+### Default filter
+
+The bundled filter (`seccomp/default.json`) allows ~150 syscalls required for Firecracker and KVM:
+
+- **File I/O**: `read`, `write`, `open`, `close`, `lseek`, `pread64`, `pwrite64`, `fstat`, `fsync`, `fdatasync`
+- **Memory**: `mmap`, `munmap`, `mprotect`, `madvise`, `mremap`
+- **Networking**: `socket`, `bind`, `accept4`, `recvfrom`, `sendto`, `epoll_wait`
+- **KVM**: `ioctl` (filtered by argument to allow only KVM ioctls)
+- **Process**: `clone`, `execve`, `exit`, `getpid`, `gettid`, `sigaltstack`
+
+**Blocked syscalls** (examples):
+- `ptrace` (debugging)
+- `kexec_load` (kernel loading)
+- `reboot` (system control)
+- `mount`, `umount` (filesystem manipulation)
+- `setuid`, `setgid` (privilege escalation)
+
+### Filter management
+
+vmsan auto-detects and compiles filters at runtime (`src/lib/seccomp.ts:48-95`):
+
+<Steps>
+  <Step title="Check for compiled BPF">
+    If `~/.vmsan/seccomp/default.bpf` exists, use it.
+  </Step>
+  
+  <Step title="Check for user JSON">
+    If `~/.vmsan/seccomp/default.json` exists, compile it to BPF.
+  </Step>
+  
+  <Step title="Copy bundled filter">
+    If no user filter exists, copy `seccomp/default.json` from the vmsan installation.
+  </Step>
+  
+  <Step title="Compile to BPF">
+    Run `seccompiler-bin` to generate `default.bpf`.
+  </Step>
+  
+  <Step title="Fallback to no-seccomp">
+    If compilation fails (e.g., `seccompiler-bin` not installed), disable seccomp with a warning.
+  </Step>
+</Steps>
+
+<Warning>
+  Running without seccomp reduces security. Install `seccompiler-bin` to enable syscall filtering:
+  ```bash
+  # Build from source
+  git clone https://github.com/firecracker-microvm/firecracker
+  cd firecracker
+  cargo build --release --bin seccompiler-bin
+  sudo cp target/release/seccompiler-bin /usr/local/bin/
+  ```
+</Warning>
+
+### Custom filters
+
+You can customize the seccomp filter for specific use cases:
+
+```bash
+# Edit user filter
+vim ~/.vmsan/seccomp/default.json
+
+# vmsan will auto-compile on next VM start
+vmsan create --runtime base
+```
+
+<Tip>
+  Test custom filters with a minimal VM first. An overly restrictive filter can prevent Firecracker from starting.
+</Tip>
+
+## Resource Limits (cgroups)
+
+cgroups enforce CPU and memory limits on the Firecracker VMM process, preventing resource exhaustion attacks.
+
+### CPU limits
+
+vmsan uses the **Completely Fair Scheduler (CFS)** quota system:
+
+```typescript
+const cpuQuotaUs = vcpus * 100_000;  // 100% per vCPU
+const cpuPeriodUs = 100_000;         // 100ms period
+```
+
+**Example**: A 2-vCPU VM gets 200ms of CPU time per 100ms period (200% of one core).
+
+**cgroup v1** (`src/lib/jailer.ts:278-282`):
+```bash
+--cgroup cpu.cfs_quota_us=200000
+--cgroup cpu.cfs_period_us=100000
+```
+
+**cgroup v2** (`src/lib/jailer.ts:276-277`):
+```bash
+--cgroup cpu.max=200000 100000
+```
+
+### Memory limits
+
+vmsan enforces a hard memory limit on the VMM process:
+
+```typescript
+const CGROUP_VMM_OVERHEAD_MIB = 64;
+const memoryBytes = (memSizeMib + CGROUP_VMM_OVERHEAD_MIB) * 1024 * 1024;
+```
+
+**Why the overhead?** (`src/lib/jailer.ts:59-63`)
+
+The 64 MiB overhead accounts for:
+- Firecracker VMM process memory
+- Page tables and kernel slab allocations
+- virtio device buffers
+
+Without this, the Linux OOM killer can terminate the VMM when guest memory usage approaches the configured limit.
+
+**cgroup v1**:
+```bash
+--cgroup memory.limit_in_bytes=536870912  # 512 + 64 MiB
+```
+
+**cgroup v2**:
+```bash
+--cgroup memory.max=536870912
+```
+
+### cgroup auto-detection
+
+vmsan automatically detects the cgroup version (`src/lib/jailer.ts:65-72`):
+
+```typescript
+export function detectCgroupVersion(): 1 | 2 {
+  try {
+    readFileSync("/sys/fs/cgroup/cgroup.controllers", "utf-8");
+    return 2;  // Unified hierarchy (systemd default on Ubuntu 22.04+)
+  } catch {
+    return 1;  // Legacy hierarchy (Ubuntu 20.04 and older)
+  }
+}
+```
+
+## Network Isolation
+
+See [Networking Architecture](/concepts/networking) for details on:
+- Network namespaces (per-VM iptables and routing)
+- TAP device isolation
+- Network policies (allow/deny/custom)
+- DNS filtering
+- Cross-VM isolation
+
+## Process Isolation (PID Namespaces)
+
+The jailer creates a new PID namespace for each VM (`src/lib/jailer.ts:264-266`):
+
+```typescript
+if (config.newPidNs !== false) {
+  args.push("--new-pid-ns");
+}
+```
+
+**Security benefits**:
+- The VMM process becomes PID 1 inside the namespace
+- Guest processes cannot see or signal host processes
+- Process tree is isolated from other VMs
+
+**Example**:
+
+```bash
+# On host
+$ ps aux | grep firecracker
+root      1234  ... firecracker --api-sock ...
+
+# Inside VM (via vmsan connect)
+$ ps aux
+PID   USER     COMMAND
+1     root     /sbin/init
+123   root     /usr/local/bin/vmsan-agent
+456   ubuntu   bash
+```
+
+## Authentication
+
+### Agent API tokens
+
+Each VM gets a unique bearer token generated at creation:
+
+```typescript
+import { randomBytes } from "crypto";
+const agentToken = randomBytes(32).toString("hex");  // 64-char hex string
+```
+
+The token is:
+- Passed to the agent via environment variable `VMSAN_AGENT_TOKEN`
+- Stored in host VM state file (`~/.vmsan/vms/<vm-id>.json`)
+- Required for all authenticated agent API calls
+
+**Request authentication** (`agent/auth.go`):
+
+```go
+func authMiddleware(token string, next http.Handler) http.Handler {
+  return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    auth := r.Header.Get("Authorization")
+    if auth != "Bearer "+token {
+      http.Error(w, "unauthorized", http.StatusUnauthorized)
+      return
+    }
+    next.ServeHTTP(w, r)
+  })
+}
+```
+
+### Host-to-Firecracker API
+
+The Firecracker API socket is only accessible to:
+- The user who started the VM (owns the socket file)
+- Root (via `sudo` access to chroot)
+
+**Socket permissions**:
+```bash
+$ ls -l ~/.vmsan/jailer/firecracker/<vm-id>/root/run/firecracker.socket
+srwxr-xr-x 1 user user 0 ... firecracker.socket
+```
+
+<Warning>
+  On shared hosts, ensure `~/.vmsan/` has restrictive permissions (mode 700) to prevent other users from accessing VM sockets and state files.
+</Warning>
+
+## Security Checklist
+
+<Steps>
+  <Step title="Install seccompiler-bin">
+    Enable syscall filtering by installing Firecracker's seccompiler tool.
+  </Step>
+  
+  <Step title="Restrict file permissions">
+    ```bash
+    chmod 700 ~/.vmsan
+    chmod 600 ~/.vmsan/seccomp/default.json
+    ```
+  </Step>
+  
+  <Step title="Use network policies">
+    Configure `--network-policy custom` or `deny-all` for untrusted workloads.
+  </Step>
+  
+  <Step title="Enable network namespaces">
+    Use `--netns` flag for stronger network isolation (requires kernel 3.8+).
+  </Step>
+  
+  <Step title="Set resource limits">
+    Always specify `--cpus` and `--memory` to prevent resource exhaustion.
+  </Step>
+  
+  <Step title="Use timeouts">
+    Add `--timeout` for short-lived VMs to ensure cleanup.
+  </Step>
+  
+  <Step title="Review agent logs">
+    Monitor `/var/log/vmsan-agent.log` inside VMs for suspicious activity.
+  </Step>
+</Steps>
+
+## Threat Model
+
+### What vmsan protects against
+
+<Check>Malicious code execution inside VMs</Check>
+<Check>Container escape exploits (no shared kernel)</Check>
+<Check>Resource exhaustion (CPU, memory, network)</Check>
+<Check>Cross-VM network access</Check>
+<Check>Unauthorized filesystem access</Check>
+<Check>Privilege escalation (seccomp + cgroups)</Check>
+
+### What vmsan does NOT protect against
+
+<Warning>Kernel exploits (VMs run Linux 6.1 guest kernel)</Warning>
+<Warning>Side-channel attacks (Spectre, Meltdown) — use dedicated hardware</Warning>
+<Warning>Host compromise via other vectors (SSH, Docker, etc.)</Warning>
+<Warning>Physical access to the host machine</Warning>
+
+### Recommended practices
+
+<Tip>
+  **For AI sandboxing**: Use `--network-policy custom` with allowed domains only. Enable network namespaces. Set aggressive timeouts.
+</Tip>
+
+<Tip>
+  **For multi-tenant**: Run vmsan on dedicated bare-metal hosts. Do not share hosts with other sensitive workloads.
+</Tip>
+
+<Tip>
+  **For compliance**: Enable audit logging in the agent. Capture all exec events to a centralized log aggregator.
+</Tip>
+
+## Comparison with Other Isolation Technologies
+
+| Security Feature | vmsan | Docker | gVisor | Kata Containers |
+|-----------------|-------|--------|--------|----------------|
+| Kernel isolation | ✅ Separate kernel | ❌ Shared | ⚠️ User-space kernel | ✅ Separate kernel |
+| Syscall filtering | ✅ Seccomp-BPF | ✅ Seccomp | ✅ Sentry intercept | ✅ Seccomp |
+| Resource limits | ✅ cgroups | ✅ cgroups | ✅ cgroups | ✅ cgroups |
+| Network isolation | ✅ Namespaces + policies | ⚠️ Manual iptables | ✅ Netstack | ✅ CNI plugins |
+| Chroot/jail | ✅ Jailer | ⚠️ Pivot root | ❌ | ✅ QEMU jail |
+| Boot time | ~125ms | ~50ms | ~5ms | ~200ms+ |
+| Attack surface | ~50k LOC | ~200k LOC | ~100k LOC | ~1.5M LOC (QEMU) |
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Networking" icon="network-wired" href="/concepts/networking">
+    Learn about TAP devices, network policies, and DNS filtering
+  </Card>
+  <Card title="Configuration" icon="gear" href="/api-reference/cli/create">
+    Explore CLI flags for security tuning
+  </Card>
+</CardGroup>

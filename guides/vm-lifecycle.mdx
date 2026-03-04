@@ -1,0 +1,255 @@
+---
+title: VM Lifecycle Management
+description: Learn how to create, start, stop, and remove Firecracker microVMs
+---
+
+This guide covers the complete lifecycle of a vmsan VM, from creation to removal.
+
+## Creating a VM
+
+Create and boot a new microVM with the `create` command:
+
+```bash
+vmsan create --runtime base --memory 256 --cpus 2
+```
+
+### Command Options
+
+| Flag | Description | Default |
+|------|-------------|-------|
+| `--runtime` | Runtime environment (base, node22, python3.13, node22-demo) | `base` |
+| `--memory` | Memory allocation in MiB | `128` |
+| `--vcpus` | Number of virtual CPUs | `1` |
+| `--disk` | Root disk size (e.g., 10gb, 5gb) | `10gb` |
+| `--kernel` | Path to custom kernel image | Auto-detected |
+| `--rootfs` | Path to custom rootfs image | Auto-detected |
+| `--project` | Project label for grouping VMs | |
+| `--timeout` | Auto-shutdown timeout (e.g., 1h, 30m, 2h30m) | |
+| `--connect` | Auto-connect to VM shell after creation | `false` |
+| `--silent` | Suppress all output | `false` |
+
+### Example: Create with Custom Configuration
+
+```bash
+vmsan create \
+  --runtime node22 \
+  --memory 512 \
+  --vcpus 2 \
+  --disk 20gb \
+  --timeout 2h \
+  --project my-app
+```
+
+### Expected Output
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│                                                                          │
+│  VM ID:    abc12345                                                      │
+│  PID:      12345                                                         │
+│  Runtime:  node22                                                        │
+│  vCPUs:    2                                                             │
+│  Memory:   512 MiB                                                       │
+│  Disk:     20 GB                                                         │
+│  Network:  allow-all                                                     │
+│  Guest IP: 172.16.1.2                                                    │
+│  Host IP:  172.16.1.1                                                    │
+│                                                                          │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+## Starting a Stopped VM
+
+Restart a previously stopped VM:
+
+```bash
+vmsan start <vm-id>
+```
+
+### Example
+
+```bash
+vmsan start abc12345
+```
+
+The VM boots with the same configuration it had when stopped. The state is restored from the VM's state file in `~/.vmsan/vms/`.
+
+<Note>
+  Starting a VM requires root privileges. Run with: `sudo env "PATH=$PATH" vmsan start <vm-id>`
+</Note>
+
+## Stopping a VM
+
+Stop one or more running VMs:
+
+```bash
+vmsan stop <vm-id> [vm-id-2] [vm-id-3]
+```
+
+### Stop Multiple VMs
+
+```bash
+vmsan stop abc12345 def67890 ghi11121
+```
+
+The `stop` command:
+- Terminates the Firecracker process gracefully
+- Cleans up network resources (TAP devices, iptables rules)
+- Preserves VM state for later restart
+- Can be run on multiple VMs in a single command
+
+### Already Stopped VMs
+
+If a VM is already stopped, the command warns but continues:
+
+```bash
+⚠ abc12345 is already stopped
+```
+
+<Warning>
+  Stopping a VM does not save its memory state. Use snapshots if you need to preserve running processes.
+</Warning>
+
+## Removing a VM
+
+Permanently delete one or more VMs:
+
+```bash
+vmsan remove <vm-id> [vm-id-2]
+```
+
+### Remove Multiple VMs
+
+```bash
+vmsan remove abc12345 def67890
+```
+
+### Force Removal
+
+To remove running VMs, use the `--force` flag:
+
+```bash
+vmsan remove --force abc12345
+```
+
+Without `--force`, you'll get an error:
+
+```
+✖ Cannot remove running VM(s): abc12345. Stop them first or use --force (-f).
+```
+
+### What Gets Removed
+
+The `remove` command deletes:
+- VM state file (`~/.vmsan/vms/<vm-id>.json`)
+- Jailer chroot directory (`~/.vmsan/jailer/<vm-id>/`)
+- Network namespace (if enabled)
+- Firewall rules
+- Rootfs overlay
+
+<Warning>
+  Removal is permanent and cannot be undone. Make sure to backup any important data before removing a VM.
+</Warning>
+
+## Listing VMs
+
+View all VMs and their status:
+
+```bash
+vmsan list
+```
+
+Alias: `vmsan ls`
+
+### Example Output
+
+```
+ID        STATUS   RUNTIME   VCPUS  MEMORY   GUEST IP      PROJECT
+abc12345  running  node22    2      512 MiB  172.16.1.2    my-app
+def67890  stopped  base      1      128 MiB  172.16.2.2    -
+```
+
+### JSON Output
+
+For scripting and automation, use `--json`:
+
+```bash
+vmsan list --json
+```
+
+```json
+{
+  "vms": [
+    {
+      "id": "abc12345",
+      "status": "running",
+      "runtime": "node22",
+      "vcpus": 2,
+      "memMib": 512,
+      "guestIp": "172.16.1.2",
+      "project": "my-app",
+      "snapshot": null
+    }
+  ]
+}
+```
+
+## VM States
+
+| State | Description |
+|-------|-------------|
+| `running` | VM is active and executing |
+| `stopped` | VM has been halted but can be restarted |
+| `starting` | VM is in the boot process (transient) |
+
+## Best Practices
+
+<Steps>
+  <Step title="Use timeouts for temporary VMs">
+    Set `--timeout` when creating VMs that should auto-shutdown:
+    ```bash
+    vmsan create --runtime base --timeout 30m
+    ```
+  </Step>
+
+  <Step title="Label VMs with projects">
+    Group related VMs using `--project`:
+    ```bash
+    vmsan create --runtime node22 --project my-app
+    ```
+  </Step>
+
+  <Step title="Stop before removing">
+    Always stop VMs gracefully before removal unless emergency cleanup is needed:
+    ```bash
+    vmsan stop abc12345
+    vmsan remove abc12345
+    ```
+  </Step>
+</Steps>
+
+## Troubleshooting
+
+### VM Won't Start
+
+If `vmsan start` fails:
+
+1. Check that the VM state file exists: `ls ~/.vmsan/vms/<vm-id>.json`
+2. Verify no other VM is using the same network slot
+3. Ensure you're running with root privileges
+
+### VM Won't Stop
+
+If a VM doesn't stop cleanly:
+
+1. Check the Firecracker process: `ps aux | grep firecracker`
+2. Manually kill the process: `sudo kill <pid>`
+3. Clean up with: `vmsan remove --force <vm-id>`
+
+### Remove Fails
+
+If removal fails:
+
+1. Stop the VM first: `vmsan stop <vm-id>`
+2. Retry with force: `vmsan remove --force <vm-id>`
+3. Manually clean up: `sudo rm -rf ~/.vmsan/jailer/<vm-id>/`

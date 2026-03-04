@@ -1,0 +1,288 @@
+---
+title: FirecrackerClient
+description: Type-safe client for the Firecracker API
+---
+
+## Overview
+
+The `FirecrackerClient` class provides a type-safe interface to the Firecracker VMM API over a Unix socket. It uses generated TypeScript types from the OpenAPI specification to ensure compile-time validation of requests and responses.
+
+## Constructor
+
+```typescript
+new FirecrackerClient(socketPath: string)
+```
+
+<ParamField path="socketPath" type="string" required>
+  Path to the Firecracker API Unix socket
+</ParamField>
+
+**Example:**
+
+```typescript
+const client = new FirecrackerClient("/run/firecracker/vm-abc123/firecracker.socket");
+```
+
+## Methods
+
+### boot()
+
+Configures the VM boot source (kernel and boot arguments).
+
+```typescript
+async boot(kernelPath: string, bootArgs: string): Promise<void>
+```
+
+<ParamField path="kernelPath" type="string" required>
+  Path to the kernel image inside the chroot
+</ParamField>
+
+<ParamField path="bootArgs" type="string" required>
+  Kernel command-line arguments
+</ParamField>
+
+**Example:**
+
+```typescript
+await client.boot(
+  "kernel/vmlinux",
+  "console=ttyS0 reboot=k panic=1 pci=off ip=172.16.0.2::172.16.0.1:255.255.255.252::eth0:off:8.8.8.8"
+);
+```
+
+### addDrive()
+
+Attaches a block device to the VM.
+
+```typescript
+async addDrive(
+  driveId: string,
+  pathOnHost: string,
+  isRoot: boolean,
+  isReadOnly: boolean
+): Promise<void>
+```
+
+<ParamField path="driveId" type="string" required>
+  Unique identifier for the drive (e.g., "rootfs")
+</ParamField>
+
+<ParamField path="pathOnHost" type="string" required>
+  Path to the disk image inside the chroot
+</ParamField>
+
+<ParamField path="isRoot" type="boolean" required>
+  Whether this is the root device
+</ParamField>
+
+<ParamField path="isReadOnly" type="boolean" required>
+  Whether the drive is read-only
+</ParamField>
+
+**Example:**
+
+```typescript
+await client.addDrive("rootfs", "rootfs/rootfs.ext4", true, false);
+```
+
+### configure()
+
+Configures VM machine resources (vCPUs and memory).
+
+```typescript
+async configure(vcpus: number, memMib: number): Promise<void>
+```
+
+<ParamField path="vcpus" type="number" required>
+  Number of virtual CPUs
+</ParamField>
+
+<ParamField path="memMib" type="number" required>
+  Memory size in MiB
+</ParamField>
+
+**Example:**
+
+```typescript
+await client.configure(2, 512);
+```
+
+### addNetwork()
+
+Attaches a network interface to the VM.
+
+```typescript
+async addNetwork(
+  ifaceId: string,
+  tapDev: string,
+  macAddress: string
+): Promise<void>
+```
+
+<ParamField path="ifaceId" type="string" required>
+  Interface identifier (e.g., "eth0")
+</ParamField>
+
+<ParamField path="tapDev" type="string" required>
+  TAP device name on the host
+</ParamField>
+
+<ParamField path="macAddress" type="string" required>
+  Guest MAC address
+</ParamField>
+
+**Example:**
+
+```typescript
+await client.addNetwork("eth0", "fhvm0", "AA:FC:00:00:00:01");
+```
+
+### start()
+
+Starts the VM microVM instance.
+
+```typescript
+async start(): Promise<void>
+```
+
+**Example:**
+
+```typescript
+// Configure VM before starting
+await client.boot("kernel/vmlinux", bootArgs);
+await client.addDrive("rootfs", "rootfs/rootfs.ext4", true, false);
+await client.configure(2, 512);
+await client.addNetwork("eth0", "fhvm0", "AA:FC:00:00:00:01");
+
+// Start the VM
+await client.start();
+```
+
+### loadSnapshot()
+
+Loads a VM snapshot from disk.
+
+```typescript
+async loadSnapshot(snapshotPath: string, memPath: string): Promise<void>
+```
+
+<ParamField path="snapshotPath" type="string" required>
+  Path to the snapshot file inside the chroot
+</ParamField>
+
+<ParamField path="memPath" type="string" required>
+  Path to the memory file inside the chroot
+</ParamField>
+
+**Example:**
+
+```typescript
+await client.loadSnapshot("snapshot/snapshot_file", "snapshot/mem_file");
+```
+
+### resume()
+
+Resumes a VM from a loaded snapshot.
+
+```typescript
+async resume(): Promise<void>
+```
+
+**Example:**
+
+```typescript
+await client.loadSnapshot("snapshot/snapshot_file", "snapshot/mem_file");
+await client.resume();
+```
+
+## Static Methods
+
+### getVersion()
+
+Retrieves the Firecracker binary version.
+
+```typescript
+static async getVersion(baseDir: string): Promise<string | undefined>
+```
+
+<ParamField path="baseDir" type="string" required>
+  Base directory containing bin/firecracker
+</ParamField>
+
+<ResponseField name="return" type="string | undefined">
+  Version string, or undefined if binary not found
+</ResponseField>
+
+**Example:**
+
+```typescript
+const version = await FirecrackerClient.getVersion("/opt/vmsan");
+console.log(`Firecracker version: ${version}`);
+```
+
+## Low-Level API
+
+### firecrackerFetch()
+
+For advanced use cases, you can use the low-level `firecrackerFetch` function with full type safety:
+
+```typescript
+import { firecrackerFetch } from "vmsan";
+
+// PUT /machine-config with type-safe request body
+const response = await firecrackerFetch(
+  socketPath,
+  "PUT",
+  "/machine-config",
+  {
+    vcpu_count: 2,
+    mem_size_mib: 512,
+    smt: false,
+    track_dirty_pages: false,
+  }
+);
+```
+
+The function provides:
+- Compile-time validation that the path exists in the Firecracker API
+- Type checking of HTTP method for the given path
+- Request body validation against the schema
+- Type-safe response parsing
+
+## Complete Example
+
+```typescript
+import { FirecrackerClient } from "vmsan";
+
+const socketPath = "/run/firecracker/vm-abc123/firecracker.socket";
+const client = new FirecrackerClient(socketPath);
+
+// Configure the VM
+await client.boot(
+  "kernel/vmlinux",
+  "console=ttyS0 reboot=k panic=1 pci=off ip=172.16.0.2::172.16.0.1:255.255.255.252::eth0:off:8.8.8.8"
+);
+await client.addDrive("rootfs", "rootfs/rootfs.ext4", true, false);
+await client.configure(2, 512);
+await client.addNetwork("eth0", "fhvm0", "AA:FC:00:00:00:01");
+
+// Start the VM
+await client.start();
+console.log("VM started successfully");
+```
+
+## Error Handling
+
+All methods throw `FirecrackerApiError` on API errors:
+
+```typescript
+import { FirecrackerApiError } from "vmsan";
+
+try {
+  await client.start();
+} catch (error) {
+  if (error instanceof FirecrackerApiError) {
+    console.error(`API error (${error.statusCode}): ${error.message}`);
+  }
+}
+```

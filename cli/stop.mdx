@@ -1,0 +1,187 @@
+---
+title: vmsan stop
+description: Stop one or more running VMs
+---
+
+The `stop` command gracefully stops one or more running VMs.
+
+<Note>
+This command requires root privileges. Run with: `sudo env "PATH=$PATH" vmsan stop`
+</Note>
+
+## Usage
+
+```bash
+sudo vmsan stop <vm-id> [vm-id...]
+```
+
+## Arguments
+
+<ParamField path="vm-id" type="string" required>
+  One or more VM IDs to stop (space-separated)
+  
+  ```bash
+  # Stop single VM
+  sudo vmsan stop vm-abc123
+  
+  # Stop multiple VMs
+  sudo vmsan stop vm-abc123 vm-def456 vm-ghi789
+  ```
+</ParamField>
+
+## Examples
+
+### Stop Single VM
+
+```bash
+sudo vmsan stop vm-abc123def456
+```
+
+### Stop Multiple VMs
+
+```bash
+sudo vmsan stop vm-abc123 vm-def456 vm-ghi789
+```
+
+### Stop with JSON Output
+
+```bash
+sudo vmsan --json stop vm-abc123 vm-def456
+```
+
+## Output Example
+
+### Default Output
+
+```
+✓ Stopped vm-abc123
+✓ Stopped vm-def456
+⚠ vm-ghi789 is already stopped
+```
+
+### JSON Output
+
+```json
+{
+  "vmIds": ["vm-abc123", "vm-def456", "vm-ghi789"],
+  "results": [
+    { "vmId": "vm-abc123", "success": true },
+    { "vmId": "vm-def456", "success": true },
+    { "vmId": "vm-ghi789", "success": true }
+  ]
+}
+```
+
+## Error Handling
+
+### VM Not Found
+
+```bash
+sudo vmsan stop vm-invalid
+# Error: VM(s) not found: vm-invalid
+```
+
+### Multiple Errors
+
+```bash
+sudo vmsan stop vm-abc123 vm-invalid vm-xyz999
+# Error: VM(s) not found: vm-invalid, vm-xyz999
+```
+
+### Insufficient Permissions
+
+```bash
+vmsan stop vm-abc123
+# Error: "vmsan stop" requires root. Run with: sudo env "PATH=$PATH" vmsan stop
+```
+
+## Behavior
+
+### Sequential Execution
+
+VMs are stopped sequentially (not in parallel) due to shared iptables resources:
+
+```bash
+sudo vmsan stop vm-1 vm-2 vm-3
+# Stops vm-1, then vm-2, then vm-3
+```
+
+### Already Stopped
+
+Stopping an already-stopped VM succeeds with a warning:
+
+```bash
+sudo vmsan stop vm-abc123
+# Warning: vm-abc123 is already stopped
+```
+
+### Partial Failures
+
+If some VMs fail to stop, the command continues with remaining VMs:
+
+```bash
+sudo vmsan stop vm-1 vm-2 vm-3
+# ✓ Stopped vm-1
+# ✗ Failed to stop vm-2: network cleanup error
+# ✓ Stopped vm-3
+# Exit code: 1
+```
+
+## Use Cases
+
+### Stop Before Maintenance
+
+```bash
+# Stop VM for system maintenance
+sudo vmsan stop vm-abc123
+
+# ... perform maintenance ...
+
+# Restart VM
+sudo vmsan start vm-abc123
+```
+
+### Stop All Running VMs
+
+```bash
+# Get all running VM IDs
+VMS=$(vmsan --json list | jq -r '.vms[] | select(.status == "running") | .id' | tr '\n' ' ')
+
+# Stop them all
+sudo vmsan stop $VMS
+```
+
+### Stop VMs by Project
+
+```bash
+# Stop all VMs in a project (requires custom filtering)
+vmsan --json list | jq -r '.vms[] | select(.project == "web-app" and .status == "running") | .id' | xargs sudo vmsan stop
+```
+
+### Graceful Shutdown
+
+```bash
+# Save work in VM
+vmsan exec vm-abc123 sync
+
+# Stop VM
+sudo vmsan stop vm-abc123
+```
+
+## What Happens on Stop
+
+1. **Validate VMs**: Checks that all VM IDs exist
+2. **Terminate Process**: Sends SIGTERM to Firecracker process
+3. **Network Cleanup**: Removes iptables rules and TAP device
+4. **Update State**: Marks VM as stopped in state file
+5. **Preserve State**: VM state file remains for future restart
+
+<Note>
+Stopping a VM preserves its state file. You can restart it later with `vmsan start`.
+</Note>
+
+## Related Commands
+
+- [`vmsan start`](/cli/start) - Restart a stopped VM
+- [`vmsan remove`](/cli/remove) - Stop and delete a VM
+- [`vmsan list`](/cli/list) - View VM status

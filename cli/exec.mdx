@@ -1,0 +1,335 @@
+---
+title: vmsan exec
+description: Execute commands inside a running VM
+---
+
+The `exec` command runs commands inside a running VM, with support for both interactive shell sessions and non-interactive command execution.
+
+## Usage
+
+```bash
+vmsan exec <vm-id> <command> [args...]
+```
+
+## Arguments
+
+<ParamField path="vm-id" type="string" required>
+  The ID of the running VM
+  
+  ```bash
+  vmsan exec vm-abc123 ls -la
+  ```
+</ParamField>
+
+<ParamField path="command" type="string" required>
+  The command to execute in the VM
+  
+  ```bash
+  vmsan exec vm-abc123 python3 --version
+  ```
+</ParamField>
+
+<ParamField path="args" type="string[]">
+  Arguments to pass to the command
+  
+  ```bash
+  vmsan exec vm-abc123 echo "Hello, World!"
+  ```
+</ParamField>
+
+## Flags
+
+<ParamField path="--interactive" type="boolean" default="false">
+  Interactive shell mode with PTY allocation
+  
+  Alias: `-i`
+  
+  Requires a terminal (TTY). Provides a full interactive shell with job control.
+  
+  ```bash
+  vmsan exec -i vm-abc123 bash
+  ```
+</ParamField>
+
+<ParamField path="--sudo" type="boolean" default="false">
+  Run command with extended privileges (as root user)
+  
+  ```bash
+  vmsan exec --sudo vm-abc123 apt update
+  vmsan exec --sudo vm-abc123 systemctl restart nginx
+  ```
+</ParamField>
+
+<ParamField path="--workdir" type="string">
+  Working directory inside the VM
+  
+  Alias: `-w`
+  
+  ```bash
+  vmsan exec --workdir /app vm-abc123 npm install
+  vmsan exec -w /tmp vm-abc123 python3 script.py
+  ```
+</ParamField>
+
+<ParamField path="--env" type="string">
+  Environment variable (KEY=VAL), repeatable
+  
+  Alias: `-e`
+  
+  ```bash
+  vmsan exec --env NODE_ENV=production vm-abc123 node app.js
+  vmsan exec -e VAR1=value1 -e VAR2=value2 vm-abc123 ./script.sh
+  ```
+</ParamField>
+
+<ParamField path="--tty" type="boolean" default="false">
+  Allocate a pseudo-TTY (accepted for Docker compatibility, but use `--interactive` instead)
+  
+  Alias: `-t`
+  
+  ```bash
+  vmsan exec -t vm-abc123 bash
+  ```
+</ParamField>
+
+<ParamField path="--no-extend-timeout" type="boolean" default="false">
+  Skip automatic timeout extension during interactive sessions
+  
+  By default, interactive sessions extend the VM timeout to keep it running.
+  
+  ```bash
+  vmsan exec -i --no-extend-timeout vm-abc123 bash
+  ```
+</ParamField>
+
+## Examples
+
+### Non-Interactive Commands
+
+```bash
+# Run simple command
+vmsan exec vm-abc123 ls -la /root
+
+# Check system info
+vmsan exec vm-abc123 uname -a
+
+# View file contents
+vmsan exec vm-abc123 cat /etc/os-release
+```
+
+### Interactive Shell
+
+```bash
+# Start interactive bash session
+vmsan exec -i vm-abc123 bash
+
+# Interactive shell with sudo
+vmsan exec -i --sudo vm-abc123 bash
+```
+
+### Environment Variables
+
+```bash
+# Single environment variable
+vmsan exec --env NODE_ENV=production vm-abc123 node app.js
+
+# Multiple environment variables
+vmsan exec \
+  --env API_KEY=secret123 \
+  --env DEBUG=true \
+  vm-abc123 python3 app.py
+```
+
+### Working Directory
+
+```bash
+# Run command in specific directory
+vmsan exec --workdir /app vm-abc123 npm install
+
+# Combine with other flags
+vmsan exec --sudo --workdir /etc vm-abc123 ls -la
+```
+
+### Sudo Commands
+
+```bash
+# Install packages
+vmsan exec --sudo vm-abc123 apt update
+vmsan exec --sudo vm-abc123 apt install -y nginx
+
+# Manage services
+vmsan exec --sudo vm-abc123 systemctl restart nginx
+
+# Edit system files
+vmsan exec --sudo vm-abc123 cat /etc/shadow
+```
+
+### Complex Commands
+
+```bash
+# Pipeline (quote properly)
+vmsan exec vm-abc123 sh -c 'ps aux | grep node'
+
+# Multiple commands
+vmsan exec vm-abc123 sh -c 'cd /app && npm start'
+
+# Background process
+vmsan exec vm-abc123 nohup python3 server.py &
+```
+
+## Interactive Mode Features
+
+### Custom Prompt
+
+Interactive sessions display a custom vmsan prompt:
+
+```bash
+vmsan exec -i vm-abc123 bash
+# Prompt: vmsan:abc123de:/root$
+```
+
+### Auto-clear Screen
+
+Interactive mode clears the screen on entry for a clean workspace.
+
+### Exit Code Propagation
+
+The command exits with the same exit code as the executed command:
+
+```bash
+vmsan exec vm-abc123 false
+echo $?  # Output: 1
+
+vmsan exec vm-abc123 true
+echo $?  # Output: 0
+```
+
+### Signal Handling
+
+Ctrl+C (SIGINT) and SIGTERM are properly forwarded to the VM process:
+
+```bash
+vmsan exec vm-abc123 sleep 100
+# Press Ctrl+C to interrupt
+# Exit code: 130
+```
+
+## Timeout Extension
+
+In interactive mode, vmsan automatically extends the VM timeout to prevent auto-shutdown during active sessions:
+
+```bash
+# Timeout is automatically extended
+vmsan exec -i vm-abc123 bash
+
+# Disable timeout extension
+vmsan exec -i --no-extend-timeout vm-abc123 bash
+```
+
+## Error Handling
+
+### VM Not Running
+
+```bash
+vmsan exec vm-stopped ls
+# Error: VM not running: vm-stopped
+```
+
+### Command Not Found
+
+```bash
+vmsan exec vm-abc123 nonexistent-command
+# Error: command not found: nonexistent-command
+# Exit code: 127
+```
+
+### Interactive Without TTY
+
+```bash
+echo "test" | vmsan exec -i vm-abc123 bash
+# Error: --interactive requires a terminal (TTY).
+```
+
+### Permission Denied
+
+```bash
+vmsan exec vm-abc123 cat /etc/shadow
+# Error: Permission denied
+# Use --sudo: vmsan exec --sudo vm-abc123 cat /etc/shadow
+```
+
+## Use Cases
+
+### Development Workflow
+
+```bash
+# Install dependencies
+vmsan exec --workdir /app vm-abc123 npm install
+
+# Run tests
+vmsan exec --workdir /app vm-abc123 npm test
+
+# Start development server
+vmsan exec --env NODE_ENV=development --workdir /app vm-abc123 npm run dev
+```
+
+### Debugging
+
+```bash
+# Check process list
+vmsan exec vm-abc123 ps aux
+
+# View logs
+vmsan exec vm-abc123 tail -f /var/log/app.log
+
+# Interactive debugging session
+vmsan exec -i vm-abc123 bash
+```
+
+### System Administration
+
+```bash
+# Update packages
+vmsan exec --sudo vm-abc123 apt update
+vmsan exec --sudo vm-abc123 apt upgrade -y
+
+# Check disk usage
+vmsan exec vm-abc123 df -h
+
+# Monitor system
+vmsan exec vm-abc123 top
+```
+
+### Script Execution
+
+```bash
+# Upload script first
+vmsan upload vm-abc123 script.sh
+
+# Make executable and run
+vmsan exec vm-abc123 chmod +x /root/script.sh
+vmsan exec vm-abc123 /root/script.sh
+
+# Run with environment
+vmsan exec --env CONFIG=/etc/app.conf vm-abc123 /root/script.sh
+```
+
+## Comparison with Docker
+
+vmsan exec is similar to `docker exec`:
+
+```bash
+# Docker
+docker exec -it container-id bash
+docker exec -w /app container-id npm install
+
+# vmsan
+vmsan exec -i vm-abc123 bash
+vmsan exec --workdir /app vm-abc123 npm install
+```
+
+## Related Commands
+
+- [`vmsan connect`](/cli/connect) - Open a shell session (simpler alternative)
+- [`vmsan upload`](/cli/upload) - Upload files before execution
+- [`vmsan download`](/cli/download) - Download results after execution

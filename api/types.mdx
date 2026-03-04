@@ -1,0 +1,536 @@
+---
+title: Types
+description: Core TypeScript types and interfaces
+---
+
+## VM State
+
+### VmState
+
+Complete state of a virtual machine.
+
+```typescript
+interface VmState {
+  id: string;
+  project: string;
+  runtime: string;
+  diskSizeGb?: number;
+  status: "creating" | "running" | "stopped" | "error";
+  pid: number | null;
+  apiSocket: string;
+  chrootDir: string;
+  kernel: string;
+  rootfs: string;
+  vcpuCount: number;
+  memSizeMib: number;
+  network: VmNetwork;
+  snapshot: string | null;
+  timeoutMs: number | null;
+  timeoutAt: string | null;
+  createdAt: string;
+  error: string | null;
+  agentToken: string | null;
+  agentPort: number;
+}
+```
+
+<ResponseField name="id" type="string">
+  Unique VM identifier
+</ResponseField>
+
+<ResponseField name="project" type="string">
+  Project name for organization
+</ResponseField>
+
+<ResponseField name="runtime" type="string">
+  Runtime environment ("base", "node22-demo", etc.)
+</ResponseField>
+
+<ResponseField name="diskSizeGb" type="number">
+  Disk size in gigabytes
+</ResponseField>
+
+<ResponseField name="status" type="'creating' | 'running' | 'stopped' | 'error'">
+  Current VM status
+</ResponseField>
+
+<ResponseField name="pid" type="number | null">
+  Firecracker process ID
+</ResponseField>
+
+<ResponseField name="apiSocket" type="string">
+  Path to Firecracker API socket
+</ResponseField>
+
+<ResponseField name="chrootDir" type="string">
+  Chroot directory path
+</ResponseField>
+
+<ResponseField name="kernel" type="string">
+  Kernel image path
+</ResponseField>
+
+<ResponseField name="rootfs" type="string">
+  Root filesystem path
+</ResponseField>
+
+<ResponseField name="vcpuCount" type="number">
+  Number of virtual CPUs
+</ResponseField>
+
+<ResponseField name="memSizeMib" type="number">
+  Memory size in MiB
+</ResponseField>
+
+<ResponseField name="network" type="VmNetwork">
+  Network configuration
+</ResponseField>
+
+<ResponseField name="snapshot" type="string | null">
+  Snapshot ID if restored from snapshot
+</ResponseField>
+
+<ResponseField name="timeoutMs" type="number | null">
+  Auto-stop timeout in milliseconds
+</ResponseField>
+
+<ResponseField name="timeoutAt" type="string | null">
+  ISO timestamp when VM will timeout
+</ResponseField>
+
+<ResponseField name="createdAt" type="string">
+  ISO timestamp of creation
+</ResponseField>
+
+<ResponseField name="error" type="string | null">
+  Error message if status is "error"
+</ResponseField>
+
+<ResponseField name="agentToken" type="string | null">
+  Authentication token for vmsan-agent
+</ResponseField>
+
+<ResponseField name="agentPort" type="number">
+  Agent HTTP/WebSocket port
+</ResponseField>
+
+### VmNetwork
+
+Network configuration for a VM.
+
+```typescript
+interface VmNetwork {
+  tapDevice: string;
+  hostIp: string;
+  guestIp: string;
+  subnetMask: string;
+  macAddress: string;
+  networkPolicy: string;
+  allowedDomains: string[];
+  allowedCidrs: string[];
+  deniedCidrs: string[];
+  publishedPorts: number[];
+  tunnelHostname: string | null;
+  tunnelHostnames?: string[];
+  bandwidthMbit?: number;
+  netnsName?: string;
+}
+```
+
+<ResponseField name="tapDevice" type="string">
+  TAP device name (e.g., "fhvm0")
+</ResponseField>
+
+<ResponseField name="hostIp" type="string">
+  Host-side IP address
+</ResponseField>
+
+<ResponseField name="guestIp" type="string">
+  Guest-side IP address
+</ResponseField>
+
+<ResponseField name="subnetMask" type="string">
+  Subnet mask
+</ResponseField>
+
+<ResponseField name="macAddress" type="string">
+  Guest MAC address
+</ResponseField>
+
+<ResponseField name="networkPolicy" type="string">
+  Network policy ("allow-all", "deny-all", "custom")
+</ResponseField>
+
+<ResponseField name="allowedDomains" type="string[]">
+  Allowed domain names
+</ResponseField>
+
+<ResponseField name="allowedCidrs" type="string[]">
+  Allowed CIDR ranges
+</ResponseField>
+
+<ResponseField name="deniedCidrs" type="string[]">
+  Denied CIDR ranges
+</ResponseField>
+
+<ResponseField name="publishedPorts" type="number[]">
+  Ports forwarded to the VM
+</ResponseField>
+
+<ResponseField name="tunnelHostname" type="string | null">
+  Public tunnel hostname
+</ResponseField>
+
+<ResponseField name="tunnelHostnames" type="string[]">
+  Multiple tunnel hostnames
+</ResponseField>
+
+<ResponseField name="bandwidthMbit" type="number">
+  Bandwidth limit in Mbit/s
+</ResponseField>
+
+<ResponseField name="netnsName" type="string">
+  Network namespace name
+</ResponseField>
+
+### VmStateStore
+
+Interface for VM state persistence.
+
+```typescript
+interface VmStateStore {
+  save(state: VmState): void;
+  load(id: string): VmState | null;
+  list(): VmState[];
+  update(id: string, updates: Partial<VmState>): void;
+  delete(id: string): void;
+  allocateNetworkSlot(): number;
+}
+```
+
+## Runtime Types
+
+### Runtime
+
+Available VM runtime environments.
+
+```typescript
+type Runtime = "base" | "node22-demo" | string;
+```
+
+<ResponseField name="base" type="string">
+  Minimal Ubuntu base runtime
+</ResponseField>
+
+<ResponseField name="node22-demo" type="string">
+  Node.js 22 with demo welcome page
+</ResponseField>
+
+### NetworkPolicy
+
+Network access policies.
+
+```typescript
+type NetworkPolicy = "allow-all" | "deny-all" | "custom";
+```
+
+<ResponseField name="allow-all" type="string">
+  Unrestricted internet access (default)
+</ResponseField>
+
+<ResponseField name="deny-all" type="string">
+  No outbound internet access
+</ResponseField>
+
+<ResponseField name="custom" type="string">
+  Fine-grained control via allowedDomains/allowedCidrs/deniedCidrs
+</ResponseField>
+
+## Context Types
+
+### VmsanContext
+
+Main context object passed to VMService and plugins.
+
+```typescript
+interface VmsanContext {
+  paths: VmsanPaths;
+  store: VmStateStore;
+  hooks: VmsanHooks;
+  logger: VmsanLogger;
+}
+```
+
+<ResponseField name="paths" type="VmsanPaths">
+  Path configuration
+</ResponseField>
+
+<ResponseField name="store" type="VmStateStore">
+  State storage backend
+</ResponseField>
+
+<ResponseField name="hooks" type="VmsanHooks">
+  Lifecycle hook system
+</ResponseField>
+
+<ResponseField name="logger" type="VmsanLogger">
+  Logging interface
+</ResponseField>
+
+### VmsanPaths
+
+Path configuration for Vmsan directories.
+
+```typescript
+interface VmsanPaths {
+  baseDir: string;
+  binDir: string;
+  kernelsDir: string;
+  rootfsDir: string;
+  vmsDir: string;
+  snapshotsDir: string;
+  registryDir: string;
+  jailerBaseDir: string;
+  agentBin: string;
+  agentPort: number;
+}
+```
+
+## Image Types
+
+### ImageReference
+
+Container image reference.
+
+```typescript
+interface ImageReference {
+  registry: string;
+  repository: string;
+  tag: string;
+}
+```
+
+**Example:**
+
+```typescript
+const ref: ImageReference = {
+  registry: "docker.io",
+  repository: "library/ubuntu",
+  tag: "22.04",
+};
+```
+
+## Agent Types
+
+### RunParams
+
+Parameters for executing a command via the agent.
+
+```typescript
+interface RunParams {
+  cmd: string;
+  args?: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  timeoutMs?: number;
+  detached?: boolean;
+  user?: string;
+}
+```
+
+### RunEvent
+
+Event emitted during command execution.
+
+```typescript
+interface RunEvent {
+  type: RunEventType;
+  data?: string;
+  id?: string;
+  pid?: number;
+  exitCode?: number;
+  ts: string;
+  error?: string;
+}
+
+type RunEventType = "started" | "stdout" | "stderr" | "exit" | "timeout" | "error";
+```
+
+### WriteFileEntry
+
+File to write via the agent.
+
+```typescript
+interface WriteFileEntry {
+  path: string;
+  content: Buffer;
+}
+```
+
+### SessionInfo
+
+Information about a shell session.
+
+```typescript
+interface SessionInfo {
+  sessionId: string;
+  shell: string;
+  createdAt: string;
+  subscriberCount: number;
+}
+```
+
+## Shell Types
+
+### ShellSessionOptions
+
+Options for creating a shell session.
+
+```typescript
+interface ShellSessionOptions {
+  host: string;
+  port: number;
+  token: string;
+  shell?: string;
+  sessionId?: string;
+  initialCommand?: string;
+  user?: string;
+}
+```
+
+### ShellCloseInfo
+
+Information about how a shell session closed.
+
+```typescript
+interface ShellCloseInfo {
+  sessionDestroyed: boolean;
+}
+```
+
+## Jailer Types
+
+### JailerPaths
+
+Paths for a jailed VM.
+
+```typescript
+interface JailerPaths {
+  chrootBase: string;
+  chrootDir: string;
+  rootDir: string;
+  kernelDir: string;
+  kernelPath: string;
+  rootfsDir: string;
+  rootfsPath: string;
+  socketDir: string;
+  socketPath: string;
+  snapshotDir: string;
+}
+```
+
+### CgroupConfig
+
+Cgroup resource limits.
+
+```typescript
+interface CgroupConfig {
+  cpuQuotaUs: number;
+  cpuPeriodUs: number;
+  memoryBytes: number;
+}
+```
+
+**Example:**
+
+```typescript
+const cgroup: CgroupConfig = {
+  cpuQuotaUs: 200000, // 2 vCPUs
+  cpuPeriodUs: 100000,
+  memoryBytes: 512 * 1024 * 1024, // 512 MiB
+};
+```
+
+## Error Types
+
+### VmsanError
+
+Base error class with error codes.
+
+```typescript
+class VmsanError extends Error {
+  code: VmsanErrorCode;
+  details?: Record<string, unknown>;
+}
+```
+
+### Error Codes
+
+```typescript
+type VmsanErrorCode =
+  | ValidationErrorCode
+  | VmErrorCode
+  | FirecrackerErrorCode
+  | NetworkErrorCode
+  | TimeoutErrorCode
+  | SetupErrorCode;
+```
+
+## Firecracker API Types
+
+Type-safe Firecracker API types are exported from the generated OpenAPI schema:
+
+```typescript
+import type { FirecrackerPaths, FirecrackerComponents } from "vmsan";
+
+// Access specific request/response types
+type BootSource = FirecrackerComponents["schemas"]["BootSource"];
+type MachineConfig = FirecrackerComponents["schemas"]["MachineConfiguration"];
+```
+
+## Usage Examples
+
+### Type-safe VM Creation
+
+```typescript
+import { VMService, type CreateVmOptions } from "vmsan";
+
+const opts: CreateVmOptions = {
+  vcpus: 2,
+  memMib: 512,
+  networkPolicy: "custom",
+  allowedDomains: ["github.com"],
+  ports: [3000],
+};
+
+const result = await vmService.createVm(opts);
+```
+
+### Working with VM State
+
+```typescript
+import type { VmState, VmNetwork } from "vmsan";
+
+function getVmUrl(state: VmState): string {
+  const port = state.network.publishedPorts[0];
+  return `http://${state.network.guestIp}:${port}`;
+}
+```
+
+### Custom State Store
+
+```typescript
+import type { VmStateStore, VmState } from "vmsan";
+
+class RedisVmStateStore implements VmStateStore {
+  save(state: VmState): void {
+    // Store in Redis
+  }
+  
+  load(id: string): VmState | null {
+    // Load from Redis
+  }
+  
+  // ... implement other methods
+}
+```

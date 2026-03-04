@@ -1,0 +1,411 @@
+---
+title: NetworkManager
+description: Configure VM networking, policies, and firewall rules
+---
+
+## Overview
+
+The `NetworkManager` class handles VM network configuration including TAP devices, network namespaces, iptables rules, and traffic shaping. It supports network policies for controlling VM internet access.
+
+## Constructor
+
+```typescript
+new NetworkManager(
+  slot: number,
+  networkPolicy: string,
+  allowedDomains: string[],
+  allowedCidrs: string[],
+  deniedCidrs: string[],
+  publishedPorts: number[],
+  bandwidthMbit?: number,
+  netnsName?: string
+)
+```
+
+<ParamField path="slot" type="number" required>
+  Network slot number (0-254)
+</ParamField>
+
+<ParamField path="networkPolicy" type="string" required>
+  Network policy: "allow-all", "deny-all", or "custom"
+</ParamField>
+
+<ParamField path="allowedDomains" type="string[]" required>
+  Allowed domain names
+</ParamField>
+
+<ParamField path="allowedCidrs" type="string[]" required>
+  Allowed CIDR ranges
+</ParamField>
+
+<ParamField path="deniedCidrs" type="string[]" required>
+  Denied CIDR ranges
+</ParamField>
+
+<ParamField path="publishedPorts" type="number[]" required>
+  Ports to forward to the VM
+</ParamField>
+
+<ParamField path="bandwidthMbit" type="number">
+  Network bandwidth limit in Mbit/s
+</ParamField>
+
+<ParamField path="netnsName" type="string">
+  Network namespace name for isolation
+</ParamField>
+
+## Properties
+
+<ResponseField name="config" type="NetworkConfig">
+  Current network configuration
+</ResponseField>
+
+### NetworkConfig
+
+<ResponseField name="slot" type="number">
+  Network slot number
+</ResponseField>
+
+<ResponseField name="tapDevice" type="string">
+  TAP device name (e.g., "fhvm0")
+</ResponseField>
+
+<ResponseField name="hostIp" type="string">
+  Host IP address (e.g., "172.16.0.1")
+</ResponseField>
+
+<ResponseField name="guestIp" type="string">
+  Guest IP address (e.g., "172.16.0.2")
+</ResponseField>
+
+<ResponseField name="subnetMask" type="string">
+  Subnet mask
+</ResponseField>
+
+<ResponseField name="macAddress" type="string">
+  Guest MAC address
+</ResponseField>
+
+<ResponseField name="networkPolicy" type="string">
+  Active network policy
+</ResponseField>
+
+<ResponseField name="allowedDomains" type="string[]">
+  Allowed domains
+</ResponseField>
+
+<ResponseField name="allowedCidrs" type="string[]">
+  Allowed CIDR ranges
+</ResponseField>
+
+<ResponseField name="deniedCidrs" type="string[]">
+  Denied CIDR ranges
+</ResponseField>
+
+<ResponseField name="publishedPorts" type="number[]">
+  Published ports
+</ResponseField>
+
+<ResponseField name="bandwidthMbit" type="number">
+  Bandwidth limit
+</ResponseField>
+
+<ResponseField name="netnsName" type="string">
+  Network namespace name
+</ResponseField>
+
+## Static Methods
+
+### bootArgs()
+
+Generates kernel boot arguments for the network configuration.
+
+```typescript
+static bootArgs(slot: number): string
+```
+
+<ParamField path="slot" type="number" required>
+  Network slot number
+</ParamField>
+
+<ResponseField name="return" type="string">
+  Kernel boot arguments string
+</ResponseField>
+
+**Example:**
+
+```typescript
+const bootArgs = NetworkManager.bootArgs(0);
+// Returns: "console=ttyS0 reboot=k panic=1 pci=off ip=172.16.0.2::172.16.0.1:255.255.255.252::eth0:off:8.8.8.8"
+```
+
+### fromConfig()
+
+Creates a NetworkManager from a configuration object.
+
+```typescript
+static fromConfig(config: NetworkConfig): NetworkManager
+```
+
+<ParamField path="config" type="NetworkConfig" required>
+  Network configuration
+</ParamField>
+
+**Example:**
+
+```typescript
+const mgr = NetworkManager.fromConfig(savedConfig);
+```
+
+### fromVmNetwork()
+
+Creates a NetworkManager from a VmNetwork state object.
+
+```typescript
+static fromVmNetwork(network: VmNetwork): NetworkManager
+```
+
+<ParamField path="network" type="VmNetwork" required>
+  VM network state
+</ParamField>
+
+**Example:**
+
+```typescript
+const state = vmService.get("vm-abc123");
+const mgr = NetworkManager.fromVmNetwork(state.network);
+```
+
+## Instance Methods
+
+### setup()
+
+Sets up all network components (namespace, device, rules, throttling).
+
+```typescript
+async setup(): Promise<void>
+```
+
+**Example:**
+
+```typescript
+const mgr = new NetworkManager(
+  0,
+  "custom",
+  ["github.com", "npmjs.org"],
+  ["10.0.0.0/8"],
+  [],
+  [3000, 8080],
+  100 // 100 Mbit/s limit
+);
+
+await mgr.setup();
+```
+
+### teardown()
+
+Tears down all network components and cleans up resources.
+
+```typescript
+teardown(): void
+```
+
+**Example:**
+
+```typescript
+mgr.teardown();
+```
+
+### updatePolicy()
+
+Updates the network policy for a running VM.
+
+```typescript
+updatePolicy(
+  newPolicy: string,
+  newDomains: string[],
+  newAllowedCidrs: string[],
+  newDeniedCidrs: string[]
+): void
+```
+
+<ParamField path="newPolicy" type="string" required>
+  New network policy
+</ParamField>
+
+<ParamField path="newDomains" type="string[]" required>
+  New allowed domains
+</ParamField>
+
+<ParamField path="newAllowedCidrs" type="string[]" required>
+  New allowed CIDRs
+</ParamField>
+
+<ParamField path="newDeniedCidrs" type="string[]" required>
+  New denied CIDRs
+</ParamField>
+
+**Example:**
+
+```typescript
+// Change from allow-all to restricted access
+mgr.updatePolicy(
+  "custom",
+  ["api.example.com"],
+  ["192.168.1.0/24"],
+  ["10.0.0.0/8"]
+);
+```
+
+### setupNamespace()
+
+Creates and configures a network namespace with veth pair.
+
+```typescript
+setupNamespace(): void
+```
+
+### teardownNamespace()
+
+Removes the network namespace and associated devices.
+
+```typescript
+teardownNamespace(): void
+```
+
+### setupDevice()
+
+Creates and configures the TAP device.
+
+```typescript
+setupDevice(): void
+```
+
+### teardownDevice()
+
+Removes the TAP device.
+
+```typescript
+teardownDevice(): void
+```
+
+### setupRules()
+
+Configures iptables rules for the network policy.
+
+```typescript
+setupRules(): void
+```
+
+### teardownRules()
+
+Removes all iptables rules.
+
+```typescript
+teardownRules(): void
+```
+
+### setupThrottle()
+
+Applies bandwidth throttling if configured.
+
+```typescript
+setupThrottle(): void
+```
+
+### teardownThrottle()
+
+Removes bandwidth throttling.
+
+```typescript
+teardownThrottle(): void
+```
+
+## Network Policies
+
+### allow-all
+
+Unrestricted internet access (default).
+- Allows all outbound connections
+- Blocks cross-VM traffic
+- Enforces DNS to configured resolvers (8.8.8.8, 8.8.4.4)
+- Blocks DNS over HTTPS/QUIC to prevent bypassing
+
+### deny-all
+
+No outbound internet access.
+- Blocks all outbound connections
+- VM can only communicate with host
+
+### custom
+
+Fine-grained access control.
+- Respects `allowedDomains`, `allowedCidrs`, `deniedCidrs`
+- Denied CIDRs take precedence
+- DNS restricted to configured resolvers
+- Blocks external DNS and DoH/DoQ
+
+## Complete Example
+
+```typescript
+import { NetworkManager } from "vmsan";
+
+// Create network manager for slot 5
+const mgr = new NetworkManager(
+  5,
+  "custom",
+  ["github.com", "registry.npmjs.org"],
+  ["10.0.0.0/8", "192.168.1.0/24"],
+  ["192.168.1.100/32"],
+  [3000],
+  50, // 50 Mbit/s
+  "vmsan-vm-abc123" // Use network namespace
+);
+
+// Setup networking
+await mgr.setup();
+
+console.log(`TAP device: ${mgr.config.tapDevice}`);
+console.log(`Guest IP: ${mgr.config.guestIp}`);
+console.log(`Host IP: ${mgr.config.hostIp}`);
+
+// Later, update policy
+mgr.updatePolicy(
+  "deny-all",
+  [],
+  [],
+  []
+);
+
+// Cleanup
+mgr.teardown();
+```
+
+## Network Isolation
+
+When `netnsName` is provided, the VM runs in an isolated network namespace:
+
+1. A veth pair connects the namespace to the host
+2. The TAP device exists only inside the namespace
+3. iptables rules are scoped to the namespace
+4. Provides better security isolation between VMs
+
+**Example:**
+
+```typescript
+const mgr = new NetworkManager(
+  0,
+  "allow-all",
+  [],
+  [],
+  [],
+  [],
+  undefined,
+  "vmsan-vm-isolated" // Enable namespace isolation
+);
+```
+
+## Related
+
+- [VMService](/api/vmservice) - VM lifecycle management
+- [Types](/api/types) - Type definitions
