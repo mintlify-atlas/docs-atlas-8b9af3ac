@@ -1,0 +1,117 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "vmsan",
+  "projectDescription": "Firecracker microVM sandbox toolkit for creating and managing isolated microVMs in milliseconds",
+  "theme": "aspen",
+  "primaryColor": "#FF6B35",
+  "lightColor": "#FFA07A",
+  "darkColor": "#E63946",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Getting Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/architecture",
+              "concepts/security",
+              "concepts/networking"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/vm-lifecycle",
+              "guides/docker-images",
+              "guides/file-operations",
+              "guides/network-policies",
+              "guides/command-execution",
+              "guides/runtimes",
+              "guides/snapshots"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/programmatic-api",
+              "advanced/configuration",
+              "advanced/troubleshooting"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "CLI Commands",
+            "pages": [
+              "cli/overview",
+              "cli/create",
+              "cli/list",
+              "cli/start",
+              "cli/stop",
+              "cli/remove",
+              "cli/exec",
+              "cli/connect",
+              "cli/upload",
+              "cli/download",
+              "cli/network"
+            ]
+          },
+          {
+            "group": "TypeScript API",
+            "pages": [
+              "api/vmservice",
+              "api/firecracker-client",
+              "api/agent-client",
+              "api/network-manager",
+              "api/jailer",
+              "api/shell-session",
+              "api/types"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Millisecond boot times with Firecracker microVMs",
+    "Hardware-level security isolation with jailer, seccomp, and cgroups",
+    "Interactive shell access via WebSocket PTY",
+    "Built-in file transfer without SSH",
+    "Docker image support for rootfs creation",
+    "Multiple runtimes (base, node22, python3.13)",
+    "Flexible network policies (allow-all, deny-all, custom)",
+    "VM snapshots for save and restore",
+    "JSON output for scripting and automation"
+  ],
+  "publicApiSurface": [
+    "vmsan create",
+    "vmsan list / ls",
+    "vmsan start",
+    "vmsan stop",
+    "vmsan remove / rm",
+    "vmsan exec",
+    "vmsan connect",
+    "vmsan upload",
+    "vmsan download",
+    "vmsan network",
+    "createVmsan()",
+    "VMService",
+    "FirecrackerClient",
+    "AgentClient",
+    "NetworkManager",
+    "Jailer",
+    "ShellSession"
+  ]
+}
